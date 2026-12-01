@@ -5,7 +5,7 @@
 project_name = "Nettalabbo"
 bundle = "org.nettalabbo"
 version = "0.5.5"
-build = 6
+build = 7
 url = "https://github.com/proxybarrio/Nettalabbo"
 license = "MIT"
 license-files = ["LICENSE"]

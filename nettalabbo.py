@@ -54,7 +54,7 @@ from urllib.parse import urlsplit, urlunsplit, quote as url_quote, unquote as ur
 import webbrowser
 
 VERSION = '0.5.5'
-PACKAGE_VERSION = '0.5.5-6'  # must match packaging/control
+PACKAGE_VERSION = '0.5.5-7'  # must match packaging/control
 WINDOWS = sys.platform == 'win32'
 # Settings: ~/.config/nettalabbo on Linux, %APPDATA%\Nettalabbo on Windows.
 APP_DIR = (Path(os.environ.get('APPDATA') or Path.home()) / 'Nettalabbo') if WINDOWS \

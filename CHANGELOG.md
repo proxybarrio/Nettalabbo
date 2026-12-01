@@ -1,3 +1,8 @@
+## 0.5.5 Debian revision 7 (1 December 2026)
+
+- Nettalabbo for Android, first version: ping, trace, port scan, DNS records, WhoIs and a newsgroup reader (Paganini, Gmane, Linux kernel lists, Rocksolid), in screens sized for a phone. Ping uses ICMP where the phone allows it and otherwise measures TCP connections; DNS uses the servers of the current network. The APK is attached to each release with its checksum, and every build is tested on an Android 14 emulator.
+- Desktop: the port scan engine is now a separate module shared with the Android app; no visible change.
+
 ## 0.5.5 Debian revision 6 (1 December 2026)
 
 - Groundwork for a Windows version (no Windows installer yet). On Windows, ping, trace and the scanner ping use the system ICMP service, so no administrator rights are needed; DNS lookups, Domain and Mail Diagnose and the Mail Inspector use a built-in DNS client; Telnet uses a built-in client; SSH opens OpenSSH in its own console window; settings are kept in the user's AppData folder; printing goes through Windows. Every change is tested automatically on Windows with Python 3.8 and 3.12.

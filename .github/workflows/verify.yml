@@ -129,6 +129,20 @@ jobs:
           PYTHONPATH=.:android/src TOGA_BACKEND=toga_dummy python -m unittest discover -s android/tests -v
       - name: Prepare the Android project
         run: python android/sync_shared.py
+      - name: Use the project signing key, when configured
+        # With the ANDROID_DEBUG_KEYSTORE secret (a base64 keystore, alias
+        # androiddebugkey, password android) every APK has the same signature,
+        # so phones can update the app without uninstalling it.
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            mkdir -p ~/.android
+            echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
+            echo "Using the project signing key."
+          else
+            echo "No ANDROID_DEBUG_KEYSTORE secret: this APK gets a one-off signing key."
+          fi
       - name: Build the APK
         working-directory: android
         env:

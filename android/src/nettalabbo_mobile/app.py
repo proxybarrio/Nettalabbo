@@ -15,7 +15,7 @@ from toga.style.pack import BOLD, COLUMN, MONOSPACE, ROW
 import nntp_client
 from nettalabbo_mobile import core
 
-VERSION = '0.5.5-6'
+VERSION = '0.5.5-7'
 
 TOOLS = [
     ('Ping', 'Is a host reachable, and how fast?'),
