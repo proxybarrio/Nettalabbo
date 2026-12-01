@@ -139,6 +139,21 @@ jobs:
           briefcase build android --no-input
           briefcase package android -p debug-apk --no-input
           ls -l dist
+      - name: Check that the APK contains the app and the shared modules
+        working-directory: android
+        run: |
+          apk="$(ls dist/*.apk | head -n 1)"
+          unzip -l "$apk" > apk-files.txt
+          grep -E 'chaquopy|python' apk-files.txt | head -n 20
+          app_zip="$(grep -oE 'assets/chaquopy/app\.(imy|zip)' apk-files.txt | head -n 1)"
+          test -n "$app_zip" || { echo "No Python app archive in the APK" >&2; exit 1; }
+          unzip -p "$apk" "$app_zip" > app-archive.zip
+          unzip -l app-archive.zip > app-files.txt
+          for module in nettalabbo_mobile/app.py nettalabbo_mobile/core.py trace_probe.py win_icmp.py \
+                        dns_wire.py port_scan.py service_catalog.py nntp_client.py; do
+            grep -q "$module" app-files.txt || { echo "Missing in APK: $module" >&2; cat app-files.txt; exit 1; }
+          done
+          echo "All app modules are in the APK."
       - name: Keep the APK as a workflow artifact
         uses: actions/upload-artifact@v7
         with:
