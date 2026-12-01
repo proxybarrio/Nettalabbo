@@ -235,3 +235,12 @@ class PrintTest(GuiCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PortLabelTest(unittest.TestCase):
+    def test_names(self):
+        import nettalabbo
+        self.assertEqual(nettalabbo.port_label('21'), '21 (FTP)')
+        self.assertEqual(nettalabbo.port_label(631), '631 (Printing, CUPS)')
+        self.assertEqual(nettalabbo.port_label(445), '445 (Samba / Windows sharing)')
+        self.assertEqual(nettalabbo.port_label(5555), '5555')

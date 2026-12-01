@@ -50,7 +50,7 @@ from urllib.parse import urlsplit, urlunsplit, quote as url_quote, unquote as ur
 import webbrowser
 
 VERSION = '0.5.5'
-PACKAGE_VERSION = '0.5.5-3'  # must match packaging/control
+PACKAGE_VERSION = '0.5.5-4'  # must match packaging/control
 APP_DIR = Path.home() / '.config' / 'nettalabbo'
 ASSETS_DIR = Path(__file__).resolve().parent / 'assets'
 LEGACY_SETTINGS_FILES = [
@@ -210,6 +210,24 @@ SERVICE_PORTS = {'Echo': None, 'Time': 37, 'FTP': 21, 'Telnet': 23, 'HTTP': 80,
 # 'Echo' is the historical name of the ping check (ICMP echo), not the TCP Echo service on port 7.
 SERVICE_LABELS = {'Echo': 'Ping (ICMP echo)'}
 PING_LABEL = 'Ping reply'
+# Plain names for common ports outside the service list (scan results only).
+KNOWN_PORTS = {
+    7: 'Echo', 9: 'Discard', 13: 'Daytime', 19: 'Chargen', 22: 'SSH', 43: 'WhoIs', 67: 'DHCP',
+    69: 'TFTP', 70: 'Gopher', 79: 'Finger', 88: 'Kerberos', 111: 'RPC', 123: 'NTP',
+    135: 'Windows RPC', 137: 'NetBIOS names', 138: 'NetBIOS', 139: 'Samba / Windows sharing',
+    143: 'IMAP', 161: 'SNMP', 389: 'LDAP', 443: 'HTTPS', 445: 'Samba / Windows sharing',
+    465: 'SMTP over TLS', 515: 'Printer (LPD)', 548: 'Apple file sharing', 554: 'RTSP',
+    563: 'NNTP over TLS', 587: 'Mail submission', 631: 'Printing, CUPS', 636: 'LDAP over TLS',
+    873: 'rsync', 993: 'IMAP over TLS', 995: 'POP3 over TLS',
+}
+
+
+def port_label(port):
+    """'21 (FTP)', '631 (Printing (CUPS))' style label for a scan result."""
+    port = int(port)
+    names = [name for name, number in SERVICE_PORTS.items() if number == port]
+    name = names[0] if names else KNOWN_PORTS.get(port, '')
+    return f'{port} ({name})' if name else str(port)
 
 class App:
     def __init__(self, root):
@@ -1554,15 +1572,13 @@ class App:
                 for s in found:
                     if s=='Echo':labels.append(PING_LABEL)
                     else:
-                        names=[name for name,port in SERVICE_PORTS.items() if str(port)==s]
-                        labels.append(f'{s} ({names[0]})' if names else s)
+                        labels.append(port_label(s))
                 closed=[]
                 if echo and 'Echo' not in found:closed.append('Ping')
                 closed_ports=[p for p in ports if str(p) not in found]
                 if len(closed_ports)<=len(svcs) or not ranges:
                     for port in closed_ports:
-                        names=[name for name,p in SERVICE_PORTS.items() if p==port]
-                        closed.append(f'{port} ({names[0]})' if names else str(port))
+                        closed.append(port_label(port))
                 else:
                     closed.append(f'{len(closed_ports)} TCP ports')
                 return ', '.join(labels) or 'None', ', '.join(closed)

@@ -1,3 +1,7 @@
+## 0.5.5 Debian revision 4 (1 December 2026)
+
+- Port Scan: common ports outside the service list are named in the results too, for example 139 and 445 (Samba / Windows sharing), 631 (Printing, CUPS), 22 (SSH), 443 (HTTPS).
+
 ## 0.5.5 Debian revision 3 (1 December 2026)
 
 - Port Scan: the "Echo" check is now labelled "Ping (ICMP echo)" and its result "Ping reply": it is a ping, not the TCP Echo service on port 7, and the old name suggested an open port. Each service checkbox shows its port number.
