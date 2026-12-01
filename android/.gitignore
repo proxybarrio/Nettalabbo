@@ -1,0 +1,12 @@
+# Copied from the repository root by sync_shared.py
+/src/trace_probe.py
+/src/win_icmp.py
+/src/dns_wire.py
+/src/port_scan.py
+/src/service_catalog.py
+/src/nntp_client.py
+/LICENSE
+# Briefcase output
+/build/
+/dist/
+/logs/

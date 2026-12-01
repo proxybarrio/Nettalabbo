@@ -111,13 +111,48 @@ jobs:
         if: always()
         run: python -c "import tkinter, nettalabbo; root = tkinter.Tk(); app = nettalabbo.App(root); [app.select_page(p) or root.update() for p in nettalabbo.TABS]; print('Started', nettalabbo.PACKAGE_VERSION, 'on', nettalabbo.WINDOWS and 'Windows', 'with', len(nettalabbo.TABS), 'pages'); root.destroy()"
 
+  android:
+    # Android app (BeeWare/Briefcase): tests of the tools and screens, then a
+    # debug-signed APK built with the Android SDK that the runner provides.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Test the Android tools and screens
+        run: |
+          python -m pip install --quiet 'toga-core~=0.5.7' 'toga-dummy~=0.5.7'
+          PYTHONPATH=.:android/src TOGA_BACKEND=toga_dummy python -m unittest discover -s android/tests -v
+      - name: Prepare the Android project
+        run: python android/sync_shared.py
+      - name: Build the APK
+        working-directory: android
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
+        run: |
+          python -m pip install --quiet 'briefcase==0.4.7'
+          briefcase create android --no-input
+          briefcase build android --no-input
+          briefcase package android -p debug-apk --no-input
+          ls -l dist
+      - name: Keep the APK as a workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: nettalabbo-apk
+          path: android/dist/*.apk
+          if-no-files-found: error
+
   publish-deb:
     # Keeps the Debian package available on GitHub:
     # - every push to main: the built .deb and SHA256SUMS as a workflow artifact;
     # - every new version in packaging/control: a GitHub Release v<version>
     #   with the same two files, which the in-app updater reads.
     # Runs only after the Linux, Ubuntu 20.04 and Windows test jobs have passed.
-    needs: [tests, focal-python38, windows]
+    needs: [tests, focal-python38, windows, android]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
@@ -135,6 +170,16 @@ jobs:
             dist/*.deb
             dist/SHA256SUMS
           if-no-files-found: error
+      - name: Fetch the Android APK
+        uses: actions/download-artifact@v7
+        with:
+          name: nettalabbo-apk
+          path: dist/android
+      - name: Name the APK after the version
+        run: |
+          VERSION="$(sed -n 's/^Version: //p' packaging/control | head -n 1)"
+          mv dist/android/*.apk "dist/nettalabbo_${VERSION}_android.apk"
+          ( cd dist && sha256sum "nettalabbo_${VERSION}_android.apk" > SHA256SUMS-android )
       - name: Publish a GitHub Release for a new version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -161,6 +206,10 @@ jobs:
           print()
           print('Install: `sudo apt install ./nettalabbo_' + sys.argv[1] + '_all.deb`. '
                 'Check the download with `sha256sum -c SHA256SUMS`.')
+          print()
+          print('Android: open `nettalabbo_' + sys.argv[1] + '_android.apk` on the phone and allow '
+                'installing apps from this source. Checksum in SHA256SUMS-android.')
           PY
           gh release create "$TAG" dist/nettalabbo_"$VERSION"_all.deb dist/SHA256SUMS \
+            dist/nettalabbo_"$VERSION"_android.apk dist/SHA256SUMS-android \
             --target "$GITHUB_SHA" --title "Nettalabbo $VERSION" --notes-file release-notes.md

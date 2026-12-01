@@ -1,0 +1,45 @@
+# Nettalabbo for Android, built with Briefcase (BeeWare).
+# Before building, run `python sync_shared.py` (it copies the shared network
+# modules from the repository root and sets the version from packaging/control).
+[tool.briefcase]
+project_name = "Nettalabbo"
+bundle = "org.nettalabbo"
+version = "0.5.5"
+build = 6
+url = "https://github.com/proxybarrio/Nettalabbo"
+license = "MIT"
+license-files = ["LICENSE"]
+author = "proxybarrio"
+author_email = "proxybar@gmail.com"
+
+[tool.briefcase.app.nettalabbo_mobile]
+formal_name = "Nettalabbo"
+description = "Network tools: ping, trace, port scan, DNS, WhoIs and newsgroups."
+long_description = """Classic network laboratory tools for Android: ping, trace,
+port scan, DNS records, WhoIs and a Usenet newsgroup reader.
+"""
+icon = "icons/nettalabbo"
+sources = [
+    "src/nettalabbo_mobile",
+    "src/trace_probe.py",
+    "src/win_icmp.py",
+    "src/dns_wire.py",
+    "src/port_scan.py",
+    "src/service_catalog.py",
+    "src/nntp_client.py",
+]
+test_sources = ["tests"]
+requires = []
+
+[tool.briefcase.app.nettalabbo_mobile.android]
+requires = [
+    "toga-android~=0.5.7",
+]
+base_theme = "Theme.MaterialComponents.Light.DarkActionBar"
+build_gradle_dependencies = [
+    "com.google.android.material:material:1.13.0",
+]
+
+[tool.briefcase.app.nettalabbo_mobile.android.permission]
+"android.permission.INTERNET" = true
+"android.permission.ACCESS_NETWORK_STATE" = true

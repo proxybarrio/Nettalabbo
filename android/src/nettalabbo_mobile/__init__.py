@@ -1,0 +1,1 @@
+"""Nettalabbo for Android."""
