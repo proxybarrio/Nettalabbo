@@ -161,13 +161,41 @@ jobs:
           path: android/dist/*.apk
           if-no-files-found: error
 
+  android-emulator:
+    # Starts the APK on an Android 14 emulator, pings from the Ping screen
+    # and fails on any crash or Python traceback.
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+      - name: Fetch the APK
+        uses: actions/download-artifact@v7
+        with:
+          name: nettalabbo-apk
+          path: apk
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the app on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: python3 android/emulator_check.py "$(ls apk/*.apk | head -n 1)"
+
   publish-deb:
     # Keeps the Debian package available on GitHub:
     # - every push to main: the built .deb and SHA256SUMS as a workflow artifact;
     # - every new version in packaging/control: a GitHub Release v<version>
     #   with the same two files, which the in-app updater reads.
     # Runs only after the Linux, Ubuntu 20.04 and Windows test jobs have passed.
-    needs: [tests, focal-python38, windows, android]
+    needs: [tests, focal-python38, windows, android, android-emulator]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
