@@ -67,8 +67,14 @@ jobs:
     steps:
       - name: Install Ubuntu 20.04 packages
         run: |
-          apt-get update
-          apt-get install -y python3 python3-tk xvfb xauth iputils-ping traceroute openssh-client telnet dnsutils ca-certificates
+          PACKAGES="python3 python3-tk xvfb xauth iputils-ping traceroute openssh-client telnet dnsutils ca-certificates"
+          echo 'Acquire::Retries "3";' > /etc/apt/apt.conf.d/80-retries
+          if ! (apt-get update && apt-get install -y $PACKAGES); then
+            # archive.ubuntu.com is sometimes unreachable from the runners:
+            # fall back to the Azure mirror the GitHub runners themselves use.
+            sed -i 's#http://\(archive\|security\).ubuntu.com#http://azure.archive.ubuntu.com#g' /etc/apt/sources.list
+            apt-get update && apt-get install -y $PACKAGES
+          fi
       - name: Checkout source
         uses: actions/checkout@v5
       - name: Show Python and Tk versions
