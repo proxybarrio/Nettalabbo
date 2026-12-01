@@ -32,7 +32,9 @@ def texts(root):
 
 def find(root, text=None, cls=None):
     for node in root.iter('node'):
-        if (text is None or node.get('text') == text) and (cls is None or node.get('class') == cls):
+        # Material buttons show their text in capitals: compare without case.
+        if (text is None or node.get('text', '').lower() == text.lower()) and \
+                (cls is None or node.get('class') == cls):
             return node
     return None
 
