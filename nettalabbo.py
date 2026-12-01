@@ -50,7 +50,7 @@ from urllib.parse import urlsplit, urlunsplit, quote as url_quote, unquote as ur
 import webbrowser
 
 VERSION = '0.5.5'
-PACKAGE_VERSION = '0.5.5-2'  # must match packaging/control
+PACKAGE_VERSION = '0.5.5-3'  # must match packaging/control
 APP_DIR = Path.home() / '.config' / 'nettalabbo'
 ASSETS_DIR = Path(__file__).resolve().parent / 'assets'
 LEGACY_SETTINGS_FILES = [
@@ -207,6 +207,9 @@ PAGE_DESCRIPTIONS = {
 TABS = [tab for group in SECTIONS.values() for tab in group]
 SERVICE_PORTS = {'Echo': None, 'Time': 37, 'FTP': 21, 'Telnet': 23, 'HTTP': 80,
                  'DNS': 53, 'SMTP': 25, 'POP3': 110, 'NNTP': 119}
+# 'Echo' is the historical name of the ping check (ICMP echo), not the TCP Echo service on port 7.
+SERVICE_LABELS = {'Echo': 'Ping (ICMP echo)'}
+PING_LABEL = 'Ping reply'
 
 class App:
     def __init__(self, root):
@@ -707,7 +710,11 @@ class App:
         tree=ttk.Treeview(container,columns=cols,show='headings',selectmode='browse')
         for i,col in enumerate(cols):
             tree.heading(col,text=col)
-            tree.column(col,anchor='w',width=86 if i==0 else (165 if i==2 else 120),stretch=True)
+            if col=='No.':
+                # A row number needs little room; let the other columns share the width.
+                tree.column(col,anchor='e',width=56,minwidth=40,stretch=False)
+            else:
+                tree.column(col,anchor='w',width=86 if i==0 else (165 if i==2 else 120),stretch=True)
         y=ttk.Scrollbar(container,orient='vertical',command=tree.yview)
         tree.configure(yscrollcommand=y.set)
         tree.pack(side='left',fill='both',expand=True);y.pack(side='right',fill='y')
@@ -1492,12 +1499,13 @@ class App:
         self.service_flags={}
         for i,name in enumerate(SERVICE_PORTS):
             v=tk.BooleanVar(value=name in ('Echo','HTTP'))
-            ttk.Checkbutton(ports,text=name,variable=v).grid(row=i//5,column=i%5,padx=11,pady=4,sticky='w')
+            label=SERVICE_LABELS.get(name,f'{name} ({SERVICE_PORTS[name]})')
+            ttk.Checkbutton(ports,text=label,variable=v).grid(row=i//5,column=i%5,padx=11,pady=4,sticky='w')
             self.service_flags[name]=v
         self.button_bar(f,page,self.execute_scan,'Scan')
         self.status[page]=tk.StringVar(value='Status: Ready')
         ttk.Label(f,textvariable=self.status[page]).pack(anchor='w')
-        self.tree_output(f,page,('No.','IP address','Host name','Open services'))
+        self.tree_output(f,page,('No.','IP address','Host name','Open services','Closed or no answer'))
 
     def execute_scan(self):
         page='Scanner'
@@ -1539,22 +1547,42 @@ class App:
                 if resolve and not stop.is_set():
                     try:hostname=socket.gethostbyaddr(ip)[0]
                     except OSError:pass
-                if not hostname and not found:return None
+                return(ip,hostname,found)
+            def describe(found):
+                """Open and closed columns for one host."""
                 labels=[]
                 for s in found:
-                    if s=='Echo':labels.append('Echo')
+                    if s=='Echo':labels.append(PING_LABEL)
                     else:
-                        names=[name for name,port in svcs if str(port)==s]
+                        names=[name for name,port in SERVICE_PORTS.items() if str(port)==s]
                         labels.append(f'{s} ({names[0]})' if names else s)
-                return(ip,hostname,', '.join(labels))
+                closed=[]
+                if echo and 'Echo' not in found:closed.append('Ping')
+                closed_ports=[p for p in ports if str(p) not in found]
+                if len(closed_ports)<=len(svcs) or not ranges:
+                    for port in closed_ports:
+                        names=[name for name,p in SERVICE_PORTS.items() if p==port]
+                        closed.append(f'{port} ({names[0]})' if names else str(port))
+                else:
+                    closed.append(f'{len(closed_ports)} TCP ports')
+                return ', '.join(labels) or 'None', ', '.join(closed)
+            answered=0
             with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
                 futs={pool.submit(check,ip):number for number,ip in enumerate(hosts,1)}
                 for done,future in enumerate(concurrent.futures.as_completed(futs),1):
                     if stop.is_set():break
                     result=future.result()
-                    # Number by position in the range, insert in address order.
-                    if result:self.post(self.add_sorted_row,page,(futs[future],)+result)
+                    if result is None:continue
+                    ip,hostname,found=result
+                    if found:answered+=1
+                    # A range shows only the hosts that answered; a single address always gets its row.
+                    if found or hostname or count==1:
+                        # Number by position in the range, insert in address order.
+                        self.post(self.add_sorted_row,page,(futs[future],ip,hostname)+describe(found))
                     if done%8==0 or done==count:self.post(self.set_status,page,f'Checked {done}/{count} addresses')
+            if not stop.is_set():
+                self.task_outcomes[page]=(f'Completed: {answered} of {count} address'
+                    f'{"" if count==1 else "es"} answered.')
         self.start(page,worker)
 
     def make_remote_page(self, page):

@@ -1,3 +1,9 @@
+## 0.5.5 Debian revision 3 (1 December 2026)
+
+- Port Scan: the "Echo" check is now labelled "Ping (ICMP echo)" and its result "Ping reply": it is a ping, not the TCP Echo service on port 7, and the old name suggested an open port. Each service checkbox shows its port number.
+- Port Scan: new "Closed or no answer" column listing the services that were checked and did not answer (or how many ports, for a port range), and a final line saying how many addresses answered. A single address always gets its row, so a quiet host no longer leaves an empty table.
+- Port Scan: well-known ports are always named (21 (FTP), 80 (HTTP) and so on), also when found by a port range; the "No." column of every table is narrow, leaving room for the results.
+
 ## 0.5.5 Debian revision 2 (28 November 2026)
 
 - Newsgroups: fixed a crash when a discussion contained a very long chain of nested replies (around a thousand levels, possible on busy mailing lists after loading older messages): the message list stopped updating. Threads are now built without recursion, and replies nested deeper than 40 levels are shown at that indentation so the list stays readable.
