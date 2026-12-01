@@ -24,7 +24,6 @@ class RemoteTests(unittest.TestCase):
             connection_command('SSH','example.org',22,'-oProxyCommand=bad')
 
     @unittest.skipIf(sys.platform == 'win32', 'Linux pseudo-terminal and telnet program')
-
     @patch('remote_terminal.shutil.which')
     def test_telnet_argv(self, which):
         which.return_value = '/usr/bin/telnet'

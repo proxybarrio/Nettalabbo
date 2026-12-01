@@ -71,7 +71,7 @@ SETTINGS_FILE = APP_DIR / 'settings.json'
 
 def _restrict_mode(path, mode):
     """chmod a path owned by the current user, never following symlinks."""
-    if WINDOWS:
+    if WINDOWS or not hasattr(os, 'getuid'):
         return      # %APPDATA% is already private to the user; Windows has no Unix modes.
     try:
         info = path.lstat()
