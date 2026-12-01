@@ -1,8 +1,9 @@
 """Offline static packaging checks for the preflight installer."""
-import subprocess, unittest
+import shutil, subprocess, unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 class InstallerTests(unittest.TestCase):
+ @unittest.skipUnless(shutil.which('bash') and not __import__('sys').platform == 'win32', 'needs bash')
  def test_bash_syntax(self):
   subprocess.run(['bash','-n',str(ROOT/'install-nettalabbo.sh')],check=True)
  def test_preinstalls_deps(self):

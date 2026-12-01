@@ -8,7 +8,7 @@ import nettalabbo
 class BrandingTests(unittest.TestCase):
     def test_brand(self):
         self.assertEqual(nettalabbo.VERSION, '0.5.5')
-        self.assertEqual(nettalabbo.APP_DIR.name, 'nettalabbo')
+        self.assertEqual(nettalabbo.APP_DIR.name.lower(), 'nettalabbo')
 
     def test_icon_assets(self):
         assets = Path(nettalabbo.__file__).parent / 'assets'

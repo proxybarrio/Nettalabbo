@@ -1,4 +1,5 @@
 """Offline tests for the GitHub Releases updater (no network, no root)."""
+import sys
 import hashlib
 import io
 import json
@@ -133,6 +134,7 @@ class DownloadTest(unittest.TestCase):
 
 
 class InstallTest(unittest.TestCase):
+    @unittest.skipIf(sys.platform == 'win32', 'APT installation')
     def test_command_uses_pkexec_apt(self):
         with tempfile.TemporaryDirectory() as tmp:
             deb = Path(tmp) / 'nettalabbo_0.5.3-10_all.deb'

@@ -1,4 +1,5 @@
 """Offline regression test for private user configuration files."""
+import sys
 import os
 import stat
 import tempfile
@@ -6,6 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import nettalabbo
+
+@unittest.skipIf(sys.platform == 'win32', 'Unix file modes')
 
 class PrivateSettingsTest(unittest.TestCase):
     def test_private_atomic_settings_file(self):

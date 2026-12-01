@@ -1,4 +1,5 @@
 """Port probing, scanner row order and printing (offline, no real printer)."""
+import sys
 import os
 import socket
 import stat
@@ -174,6 +175,9 @@ class TerminalKeysTest(GuiCase):
         self.assertIn('Session running', self.app.footer_status.get())
         self.assertIn('Session running', self.app.remote_status['Telnet'].get())
         self.app.remote_sessions['Telnet'] = None
+
+
+@unittest.skipIf(sys.platform == 'win32', 'CUPS lp printing (Windows prints through the shell)')
 
 
 class PrintTest(GuiCase):

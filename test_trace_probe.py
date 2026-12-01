@@ -1,4 +1,5 @@
 """Tests for the built-in unprivileged tracer (no root, no external traceroute)."""
+import sys
 import os
 import socket
 import struct
@@ -45,6 +46,7 @@ class OffenderParsingTest(unittest.TestCase):
 
 
 @unittest.skipUnless(ipv4_loopback_usable(), 'IPv4 not available')
+@unittest.skipIf(sys.platform == 'win32', 'Linux tracer (Windows uses win_icmp)')
 class LoopbackTraceTest(unittest.TestCase):
     """Real packets to 127.0.0.1 as the current (normally unprivileged) user."""
 
@@ -139,7 +141,11 @@ class ErrorsTest(unittest.TestCase):
 
 
 class TracePageTest(unittest.TestCase):
+    """Linux Trace page logic; the Windows tracer is covered in test_win_icmp."""
     def setUp(self):
+        windows = patch('nettalabbo.WINDOWS', False)
+        windows.start()
+        self.addCleanup(windows.stop)
         self.home = tempfile.TemporaryDirectory()
         self.env = patch.dict(os.environ, {'HOME': self.home.name})
         self.env.start()

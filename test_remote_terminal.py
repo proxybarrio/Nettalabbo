@@ -1,4 +1,5 @@
 """Offline automated checks for SSH/Telnet tab support (no external hosts)."""
+import sys
 import threading
 import time
 import unittest
@@ -21,6 +22,8 @@ class RemoteTests(unittest.TestCase):
         self.assertIn('StrictHostKeyChecking=ask', cmd)
         with self.assertRaises(ValueError):
             connection_command('SSH','example.org',22,'-oProxyCommand=bad')
+
+    @unittest.skipIf(sys.platform == 'win32', 'Linux pseudo-terminal and telnet program')
 
     @patch('remote_terminal.shutil.which')
     def test_telnet_argv(self, which):
@@ -50,6 +53,8 @@ class RemoteTests(unittest.TestCase):
             self.assertIn('CONTROLLING_TTY_OK', ''.join(out))
         finally:
             session.close()
+
+    @unittest.skipIf(sys.platform == 'win32', 'Linux pseudo-terminal and telnet program')
 
     def test_local_pty_process(self):
         out = []
