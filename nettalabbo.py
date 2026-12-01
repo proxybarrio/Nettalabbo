@@ -50,7 +50,7 @@ from urllib.parse import urlsplit, urlunsplit, quote as url_quote, unquote as ur
 import webbrowser
 
 VERSION = '0.5.5'
-PACKAGE_VERSION = '0.5.5-4'  # must match packaging/control
+PACKAGE_VERSION = '0.5.5-5'  # must match packaging/control
 APP_DIR = Path.home() / '.config' / 'nettalabbo'
 ASSETS_DIR = Path(__file__).resolve().parent / 'assets'
 LEGACY_SETTINGS_FILES = [
@@ -209,25 +209,90 @@ SERVICE_PORTS = {'Echo': None, 'Time': 37, 'FTP': 21, 'Telnet': 23, 'HTTP': 80,
                  'DNS': 53, 'SMTP': 25, 'POP3': 110, 'NNTP': 119}
 # 'Echo' is the historical name of the ping check (ICMP echo), not the TCP Echo service on port 7.
 SERVICE_LABELS = {'Echo': 'Ping (ICMP echo)'}
-PING_LABEL = 'Ping reply'
-# Plain names for common ports outside the service list (scan results only).
+# Name and plain-language meaning of common TCP ports, for scan results.
 KNOWN_PORTS = {
-    7: 'Echo', 9: 'Discard', 13: 'Daytime', 19: 'Chargen', 22: 'SSH', 43: 'WhoIs', 67: 'DHCP',
-    69: 'TFTP', 70: 'Gopher', 79: 'Finger', 88: 'Kerberos', 111: 'RPC', 123: 'NTP',
-    135: 'Windows RPC', 137: 'NetBIOS names', 138: 'NetBIOS', 139: 'Samba / Windows sharing',
-    143: 'IMAP', 161: 'SNMP', 389: 'LDAP', 443: 'HTTPS', 445: 'Samba / Windows sharing',
-    465: 'SMTP over TLS', 515: 'Printer (LPD)', 548: 'Apple file sharing', 554: 'RTSP',
-    563: 'NNTP over TLS', 587: 'Mail submission', 631: 'Printing, CUPS', 636: 'LDAP over TLS',
-    873: 'rsync', 993: 'IMAP over TLS', 995: 'POP3 over TLS',
+    7: ('Echo', 'Test service that repeats what it receives'),
+    9: ('Discard', 'Test service that ignores what it receives'),
+    13: ('Daytime', 'Tells the date and time as text'),
+    19: ('Chargen', 'Old test service that sends characters'),
+    21: ('FTP', 'File transfer'),
+    22: ('SSH', 'Secure remote login'),
+    23: ('Telnet', 'Remote login without encryption'),
+    25: ('SMTP', 'Mail delivery between servers'),
+    37: ('Time', 'Time service for clock synchronisation'),
+    43: ('WhoIs', 'Domain and network registration lookups'),
+    53: ('DNS', 'Name lookups'),
+    70: ('Gopher', 'Gopher menus and documents'),
+    79: ('Finger', 'Information about users'),
+    80: ('HTTP', 'Web site'),
+    88: ('Kerberos', 'Network login'),
+    110: ('POP3', 'Mail download'),
+    111: ('RPC', 'Unix remote procedure calls, often for NFS file sharing'),
+    119: ('NNTP', 'Newsgroups'),
+    123: ('NTP', 'Clock synchronisation'),
+    135: ('Windows RPC', 'Windows remote management'),
+    139: ('NetBIOS', 'Shared folders and printers (Samba / Windows)'),
+    143: ('IMAP', 'Mail access'),
+    389: ('LDAP', 'Directory of users and computers'),
+    443: ('HTTPS', 'Secure web site'),
+    445: ('SMB', 'Shared folders and printers (Samba / Windows)'),
+    465: ('SMTPS', 'Mail sending over TLS'),
+    515: ('LPD', 'Printing'),
+    548: ('AFP', 'Apple file sharing'),
+    554: ('RTSP', 'Video and audio streaming'),
+    563: ('NNTPS', 'Newsgroups over TLS'),
+    587: ('Submission', 'Mail sending from mail programs'),
+    631: ('IPP / CUPS', 'Printing and printer sharing'),
+    636: ('LDAPS', 'Directory over TLS'),
+    873: ('rsync', 'File synchronisation'),
+    993: ('IMAPS', 'Mail access over TLS'),
+    995: ('POP3S', 'Mail download over TLS'),
 }
 
 
 def port_label(port):
-    """'21 (FTP)', '631 (Printing (CUPS))' style label for a scan result."""
-    port = int(port)
-    names = [name for name, number in SERVICE_PORTS.items() if number == port]
-    name = names[0] if names else KNOWN_PORTS.get(port, '')
-    return f'{port} ({name})' if name else str(port)
+    """'21 (FTP)' style label for a port."""
+    name = KNOWN_PORTS.get(int(port), ('', ''))[0]
+    return f'{int(port)} ({name})' if name else str(int(port))
+
+
+def scan_report(ip, hostname, found, ping_checked, ports, service_ports, range_ports):
+    """Rows for one scanned host: (host row values, [(child values, tag), ...]).
+
+    Every row has the columns Address / port, Name, Status, Details.
+    Open ports are listed one per row; closed ports are listed too when only
+    the service checkboxes were used, and summarised when a range was scanned.
+    """
+    open_ports = sorted(int(p) for p in found if p != 'Echo')
+    if not ping_checked:
+        ping = 'Ping not checked'
+    elif 'Echo' in found:
+        ping = 'Answers ping'
+    else:
+        ping = 'No ping reply'
+    if ports:
+        summary = '{} open port{} of {} checked'.format(
+            len(open_ports), '' if len(open_ports) == 1 else 's', len(ports))
+    else:
+        summary = 'No ports checked'
+    host = (ip, hostname or '(no name)', ping, summary)
+    children = []
+    for port in open_ports:
+        name, details = KNOWN_PORTS.get(port, ('', ''))
+        children.append(((f'{port}/tcp', name or '?', 'Open', details or 'Unknown service'), 'open'))
+    closed = [p for p in ports if p not in open_ports]
+    if range_ports and len(closed) > len(service_ports):
+        shown = [p for p in service_ports if p in closed]
+        others = len(closed) - len(shown)
+    else:
+        shown, others = closed, 0
+    for port in shown:
+        name, details = KNOWN_PORTS.get(port, ('', ''))
+        children.append(((f'{port}/tcp', name, 'Closed', details), 'closed'))
+    if others:
+        children.append((('other ports', '', 'Closed',
+                          f'{others} more ports between {range_ports[0]} and {range_ports[-1]}'), 'closed'))
+    return host, children
 
 class App:
     def __init__(self, root):
@@ -572,7 +637,7 @@ class App:
 
     def clear(self, page):
         if page in self.trees:
-            for item in self.trees[page].get_children(): self.trees[page].delete(item)
+            self.trees[page].delete(*self.trees[page].get_children())
         if page in self.output:
             self.output[page].configure(state='normal')
             self.output[page].delete('1.0', 'end')
@@ -600,6 +665,21 @@ class App:
                 continue
         tree.insert('', position, values=values)
 
+    def add_scan_host(self, page, number, host, children, expand=False):
+        """Insert a host row, in address order, with one child row per port."""
+        tree=self.trees.get(page)
+        if not tree: return
+        # Hosts arrive in any order; the item id keeps their place in the range.
+        iid=f'host{number:05d}'
+        later=[item for item in tree.get_children() if item.startswith('host') and item>iid]
+        position=tree.index(later[0]) if later else 'end'
+        # Expanded when something is open; a quiet host stays folded (click ▸ to see what was checked).
+        has_open=any(tag=='open' for _values,tag in children)
+        parent=tree.insert('',position,iid=iid,values=tuple(host),open=has_open or expand,
+                           tags=('host',))
+        for values,tag in children:
+            tree.insert(parent,'end',values=tuple(values),tags=(tag,))
+
     def output_string(self, page):
         if page == 'Domain Inspector':
             rows = [self.domain_tree.item(x)['values'] for x in self.domain_tree.get_children()]
@@ -607,7 +687,11 @@ class App:
         if page in self.trees:
             tree=self.trees[page]
             lines=['\t'.join(tree['columns'])]
-            lines.extend('\t'.join(str(v) for v in tree.item(i)['values']) for i in tree.get_children())
+            for item in tree.get_children():
+                lines.append('\t'.join(str(v) for v in tree.item(item)['values']))
+                # Child rows (ports under a scanned host) are indented in text output.
+                lines.extend('    '+'\t'.join(str(v) for v in tree.item(child)['values'])
+                             for child in tree.get_children(item))
             return '\n'.join(lines)+'\n'
         if page in self.output: return self.output[page].get('1.0','end-1c')
         return ''
@@ -1513,6 +1597,8 @@ class App:
         ttk.Spinbox(flags,from_=1,to=65535,textvariable=self.scan_pstart,width=6).pack(side='left')
         ttk.Label(flags,text=' to ').pack(side='left')
         ttk.Spinbox(flags,from_=1,to=65535,textvariable=self.scan_pend,width=6).pack(side='left')
+        self.scan_only_open=tk.BooleanVar(value=False)
+        ttk.Checkbutton(flags,text='Only addresses with open ports',variable=self.scan_only_open).pack(side='left',padx=(20,0))
         ports=ttk.LabelFrame(f,text='Services');ports.pack(fill='x',pady=6)
         self.service_flags={}
         for i,name in enumerate(SERVICE_PORTS):
@@ -1523,7 +1609,14 @@ class App:
         self.button_bar(f,page,self.execute_scan,'Scan')
         self.status[page]=tk.StringVar(value='Status: Ready')
         ttk.Label(f,textvariable=self.status[page]).pack(anchor='w')
-        self.tree_output(f,page,('No.','IP address','Host name','Open services','Closed or no answer'))
+        tree=self.tree_output(f,page,('Address / port','Name','Status','Details'))
+        tree.configure(show='tree headings')
+        tree.column('#0',width=22,minwidth=22,stretch=False)
+        for col,width,stretch in (('Address / port',140,False),('Name',150,False),('Status',125,False),('Details',300,True)):
+            tree.column(col,width=width,minwidth=60,stretch=stretch)
+        tree.tag_configure('host',font=('Sans',10,'bold'),background='#eef4f8')
+        tree.tag_configure('open',foreground='#1b6e20')
+        tree.tag_configure('closed',foreground='#8a8a8a')
 
     def execute_scan(self):
         page='Scanner'
@@ -1550,6 +1643,7 @@ class App:
         self.clear(page)
         echo=self.service_flags['Echo'].get()
         resolve=self.scan_resolve.get()
+        only_open=self.scan_only_open.get()
         def worker(stop):
             hosts=[str(ipaddress.IPv4Address(int(start)+i)) for i in range(count)]
             def check(ip):
@@ -1566,23 +1660,7 @@ class App:
                     try:hostname=socket.gethostbyaddr(ip)[0]
                     except OSError:pass
                 return(ip,hostname,found)
-            def describe(found):
-                """Open and closed columns for one host."""
-                labels=[]
-                for s in found:
-                    if s=='Echo':labels.append(PING_LABEL)
-                    else:
-                        labels.append(port_label(s))
-                closed=[]
-                if echo and 'Echo' not in found:closed.append('Ping')
-                closed_ports=[p for p in ports if str(p) not in found]
-                if len(closed_ports)<=len(svcs) or not ranges:
-                    for port in closed_ports:
-                        closed.append(port_label(port))
-                else:
-                    closed.append(f'{len(closed_ports)} TCP ports')
-                return ', '.join(labels) or 'None', ', '.join(closed)
-            answered=0
+            answered=with_open=0
             with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
                 futs={pool.submit(check,ip):number for number,ip in enumerate(hosts,1)}
                 for done,future in enumerate(concurrent.futures.as_completed(futs),1):
@@ -1591,14 +1669,18 @@ class App:
                     if result is None:continue
                     ip,hostname,found=result
                     if found:answered+=1
+                    if any(p!='Echo' for p in found):with_open+=1
                     # A range shows only the hosts that answered; a single address always gets its row.
-                    if found or hostname or count==1:
+                    has_open=any(p!='Echo' for p in found)
+                    if (has_open if only_open else (found or hostname)) or count==1:
                         # Number by position in the range, insert in address order.
-                        self.post(self.add_sorted_row,page,(futs[future],ip,hostname)+describe(found))
+                        host,children=scan_report(ip,hostname,found,echo,ports,[p for _,p in svcs],ranges)
+                        self.post(self.add_scan_host,page,futs[future],host,children,count==1)
                     if done%8==0 or done==count:self.post(self.set_status,page,f'Checked {done}/{count} addresses')
             if not stop.is_set():
                 self.task_outcomes[page]=(f'Completed: {answered} of {count} address'
-                    f'{"" if count==1 else "es"} answered.')
+                    f'{"" if count==1 else "es"} answered'
+                    +(f', {with_open} with open ports.' if ports else '.'))
         self.start(page,worker)
 
     def make_remote_page(self, page):

@@ -1,3 +1,9 @@
+## 0.5.5 Debian revision 5 (1 December 2026)
+
+- Port Scan: results redesigned as a list. Each address has one row (name, ping answer, how many ports are open) and, under it, one row per port with its name, Open or Closed, and what the service is in plain words (for example "631/tcp  IPP / CUPS  Open  Printing and printer sharing"). Open ports are green, closed ones grey; a port range shows its closed ports as a single summary row.
+- Port Scan: addresses with open ports are expanded, the others stay folded on one line (click ▸ to see what was checked). New option "Only addresses with open ports" hides the rest, useful on large ranges. The final line also says how many addresses have open ports.
+- Port Scan: the "No." column is gone; addresses stay in range order. Copy, Save Output and Print include the port rows, indented under their address.
+
 ## 0.5.5 Debian revision 4 (1 December 2026)
 
 - Port Scan: common ports outside the service list are named in the results too, for example 139 and 445 (Samba / Windows sharing), 631 (Printing, CUPS), 22 (SSH), 443 (HTTPS).

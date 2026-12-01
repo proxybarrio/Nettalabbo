@@ -241,6 +241,26 @@ class PortLabelTest(unittest.TestCase):
     def test_names(self):
         import nettalabbo
         self.assertEqual(nettalabbo.port_label('21'), '21 (FTP)')
-        self.assertEqual(nettalabbo.port_label(631), '631 (Printing, CUPS)')
-        self.assertEqual(nettalabbo.port_label(445), '445 (Samba / Windows sharing)')
+        self.assertEqual(nettalabbo.port_label(631), '631 (IPP / CUPS)')
         self.assertEqual(nettalabbo.port_label(5555), '5555')
+
+    def test_report_services_only(self):
+        import nettalabbo
+        host, rows = nettalabbo.scan_report('127.0.0.1', 'localhost', ['Echo', '21'], True,
+                                            [21, 23, 80], [21, 23, 80], [])
+        self.assertEqual(host, ('127.0.0.1', 'localhost', 'Answers ping', '1 open port of 3 checked'))
+        self.assertEqual(rows[0], (('21/tcp', 'FTP', 'Open', 'File transfer'), 'open'))
+        self.assertEqual([r[0][0] for r in rows], ['21/tcp', '23/tcp', '80/tcp'])
+        self.assertEqual(rows[2][0][2], 'Closed')
+
+    def test_report_range_summarises_closed_ports(self):
+        import nettalabbo
+        ports = list(range(1, 1025))
+        host, rows = nettalabbo.scan_report('10.0.0.5', '', ['139', '445', '631', '999'], False,
+                                            ports, [80], ports)
+        self.assertEqual(host, ('10.0.0.5', '(no name)', 'Ping not checked', '4 open ports of 1024 checked'))
+        self.assertEqual([r[0][:3] for r in rows[:4]],
+                         [('139/tcp', 'NetBIOS', 'Open'), ('445/tcp', 'SMB', 'Open'),
+                          ('631/tcp', 'IPP / CUPS', 'Open'), ('999/tcp', '?', 'Open')])
+        self.assertEqual(rows[4][0][:3], ('80/tcp', 'HTTP', 'Closed'))
+        self.assertEqual(rows[5][0], ('other ports', '', 'Closed', '1019 more ports between 1 and 1024'))
