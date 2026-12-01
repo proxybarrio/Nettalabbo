@@ -30,7 +30,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk, simpledialog
 from domain_rdap import lookup_domain, LookupError, normalise_domain
-from remote_terminal import PtySession, TerminalScreen, connection_command
+from remote_terminal import make_session, TerminalScreen, connection_command
 from terminal_colours import ColourTerminalScreen
 from diagnose import diagnose as run_domain_diagnose
 from news_ui import NewsPage
@@ -40,6 +40,7 @@ from mail_inspector import inspect_address, normalise_email, test_mail_service, 
 import time_services
 import service_catalog
 import trace_probe
+import win_icmp
 import dns_lookup
 import updater
 from historic_servers import HISTORIC_SERVERS, catalog_groups, get_entry, connection_fields, protocol_endpoint, access_label
@@ -51,7 +52,14 @@ import webbrowser
 
 VERSION = '0.5.5'
 PACKAGE_VERSION = '0.5.5-5'  # must match packaging/control
-APP_DIR = Path.home() / '.config' / 'nettalabbo'
+WINDOWS = sys.platform == 'win32'
+# Settings: ~/.config/nettalabbo on Linux, %APPDATA%\Nettalabbo on Windows.
+APP_DIR = (Path(os.environ.get('APPDATA') or Path.home()) / 'Nettalabbo') if WINDOWS \
+    else Path.home() / '.config' / 'nettalabbo'
+# Fonts present on each system: DejaVu on Ubuntu, Consolas and Segoe UI on Windows.
+MONO_FONT = 'Consolas' if WINDOWS else 'DejaVu Sans Mono'
+DOC_FONT = 'Segoe UI' if WINDOWS else 'DejaVu Sans'
+UI_FONT = 'Segoe UI' if WINDOWS else 'Sans'
 ASSETS_DIR = Path(__file__).resolve().parent / 'assets'
 LEGACY_SETTINGS_FILES = [
     Path.home() / '.config' / 'netlabbo' / 'settings.json',
@@ -63,6 +71,8 @@ SETTINGS_FILE = APP_DIR / 'settings.json'
 
 def _restrict_mode(path, mode):
     """chmod a path owned by the current user, never following symlinks."""
+    if WINDOWS:
+        return      # %APPDATA% is already private to the user; Windows has no Unix modes.
     try:
         info = path.lstat()
     except OSError:
@@ -130,7 +140,20 @@ def open_tcp_ports(host, ports, timeout, stop=None, batch=32):
 
 
 def default_printer():
-    """Name of the default CUPS destination, or '' when none is set."""
+    """Name of the default printer (CUPS, or Windows), or '' when none is set."""
+    if WINDOWS:
+        try:
+            import ctypes
+            size = ctypes.c_ulong(0)
+            ctypes.windll.winspool.GetDefaultPrinterW(None, ctypes.byref(size))
+            if not size.value:
+                return ''
+            name = ctypes.create_unicode_buffer(size.value)
+            if ctypes.windll.winspool.GetDefaultPrinterW(name, ctypes.byref(size)):
+                return name.value
+        except (OSError, AttributeError):
+            pass
+        return ''
     if not shutil.which('lpstat'):
         return ''
     try:
@@ -250,6 +273,22 @@ KNOWN_PORTS = {
 }
 
 
+def ping_once(address, timeout=1):
+    """True when address answers one ping (Windows ICMP API or the ping command)."""
+    if WINDOWS:
+        try:
+            family = socket.AF_INET6 if ':' in address else socket.AF_INET
+            return win_icmp.ping(address, family, timeout=timeout).ok
+        except trace_probe.TraceError:
+            return False
+    try:
+        result = subprocess.run(['ping', '-n', '-c', '1', '-W', str(int(timeout)), address],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout + 2)
+        return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def port_label(port):
     """'21 (FTP)' style label for a port."""
     name = KNOWN_PORTS.get(int(port), ('', ''))[0]
@@ -350,11 +389,11 @@ class App:
             tk.Label(banner, image=self.header_icon, bg='#fafdff').pack(side='left', padx=(0, 12))
         brand_text = tk.Frame(banner, bg='#fafdff')
         brand_text.pack(side='left', fill='x', expand=True)
-        tk.Label(brand_text, text='Nettalabbo', font=('Sans', 20, 'bold'),
+        tk.Label(brand_text, text='Nettalabbo', font=(UI_FONT, 20, 'bold'),
                  bg='#fafdff', fg='#125a7a').pack(anchor='w')
-        tk.Label(brand_text, text='Network Laboratory app for Xubuntu and other Ubuntu systems',
-                 font=('Sans', 10), bg='#fafdff', fg='#46667a').pack(anchor='w')
-        tk.Label(banner, text='OPEN SOURCE  ·  LINUX', font=('Sans', 9, 'bold'),
+        tk.Label(brand_text, text=('Network Laboratory app for Windows' if WINDOWS else 'Network Laboratory app for Xubuntu and other Ubuntu systems'),
+                 font=(UI_FONT, 10), bg='#fafdff', fg='#46667a').pack(anchor='w')
+        tk.Label(banner, text='OPEN SOURCE  ·  ' + ('WINDOWS' if WINDOWS else 'LINUX'), font=(UI_FONT, 9, 'bold'),
                  bg='#dff6ed', fg='#17634d', padx=9, pady=6).pack(side='right')
 
         body = tk.Frame(root, bg='#eaf3f8')
@@ -363,7 +402,7 @@ class App:
         rail.pack(side='left', fill='y', padx=(0, 12))
         rail.pack_propagate(False)
         tk.Label(rail, text='WORK AREAS', anchor='w', padx=14, pady=12,
-                 font=('Sans', 10, 'bold'), bg='#d7ecf5', fg='#28617c').pack(fill='x')
+                 font=(UI_FONT, 10, 'bold'), bg='#d7ecf5', fg='#28617c').pack(fill='x')
         rail_body = tk.Frame(rail, bg='#eef7fb')
         rail_body.pack(fill='both', expand=True)
         self.nav_canvas = tk.Canvas(rail_body, bg='#eef7fb', highlightthickness=0, width=201)
@@ -377,12 +416,12 @@ class App:
         self.nav_canvas.bind('<Configure>', lambda event: self.nav_canvas.itemconfigure(window_id, width=event.width))
         for section, names in SECTIONS.items():
             tk.Label(nav_items, text=section.upper(), bg='#eef7fb', fg='#557388',
-                     font=('Sans', 9, 'bold'), anchor='w', padx=14, pady=8).pack(fill='x', pady=(4, 0))
+                     font=(UI_FONT, 9, 'bold'), anchor='w', padx=14, pady=8).pack(fill='x', pady=(4, 0))
             for page in names:
                 title = PAGE_LABELS.get(page, page)
                 # Amiga-era raised vertical tab treatment: original left-side arrangement.
                 b = tk.Button(nav_items, text=title, anchor='w', relief='raised', borderwidth=2,
-                              font=('Sans', 10), bg='#d9e7ee', fg='#24495f',
+                              font=(UI_FONT, 10), bg='#d9e7ee', fg='#24495f',
                               activebackground='#ffffff', activeforeground='#073f5d',
                               highlightthickness=0, padx=13, pady=5, cursor='hand2',
                               command=lambda p=page: self.select_page(p))
@@ -392,10 +431,10 @@ class App:
         self.page_host.pack(side='left', fill='both', expand=True)
         title_area = tk.Frame(self.page_host, bg='#fafdff', padx=18, pady=11)
         title_area.pack(fill='x')
-        self.workspace_title = tk.Label(title_area, text='', font=('Sans', 17, 'bold'),
+        self.workspace_title = tk.Label(title_area, text='', font=(UI_FONT, 17, 'bold'),
                                         bg='#fafdff', fg='#154f71')
         self.workspace_title.pack(anchor='w')
-        self.workspace_subtitle = tk.Label(title_area, text='', font=('Sans', 10),
+        self.workspace_subtitle = tk.Label(title_area, text='', font=(UI_FONT, 10),
                                            bg='#fafdff', fg='#537284', wraplength=650, justify='left')
         self.workspace_subtitle.pack(anchor='w', pady=(3, 0))
         tk.Frame(self.page_host, height=2, bg='#d8ecf5').pack(fill='x')
@@ -505,7 +544,7 @@ class App:
             button.configure(bg='#ffffff' if active else '#d9e7ee',
                              fg='#075477' if active else '#24495f',
                              relief='sunken' if active else 'raised',
-                             borderwidth=2, font=('Sans', 10, 'bold' if active else 'normal'))
+                             borderwidth=2, font=(UI_FONT, 10, 'bold' if active else 'normal'))
         self.settings['last_tab'] = page
         self.persist()
         if page == 'Info':
@@ -521,9 +560,9 @@ class App:
         # networking capabilities visible rather than hidden in several groups.
         heading = ttk.Frame(f)
         heading.pack(fill='x', pady=(2, 12))
-        ttk.Label(heading, text='Your network workspace', font=('Sans', 16, 'bold')).pack(anchor='w')
+        ttk.Label(heading, text='Your network workspace', font=(UI_FONT, 16, 'bold')).pack(anchor='w')
         ttk.Label(heading, text='All ten classic tools are one click away. Modern tools are below.',
-                  font=('Sans', 10)).pack(anchor='w', pady=(4, 0))
+                  font=(UI_FONT, 10)).pack(anchor='w', pady=(4, 0))
 
         panel = ttk.LabelFrame(f, text='CLASSIC NETWORK UTILITIES  ·  10 tools', padding=(10, 12))
         panel.pack(fill='x', pady=(5, 16))
@@ -541,7 +580,7 @@ class App:
             btn = ttk.Button(panel, text=title, command=lambda p=page: self.select_page(p))
             btn.grid(row=i // 5, column=i % 5, sticky='ew', padx=5, pady=6, ipady=9)
 
-        ttk.Label(f, text='MODERN NETTALABBO FEATURES', font=('Sans', 11, 'bold')).pack(anchor='w', pady=(6, 8))
+        ttk.Label(f, text='MODERN NETTALABBO FEATURES', font=(UI_FONT, 11, 'bold')).pack(anchor='w', pady=(6, 8))
         modern = ttk.Frame(f)
         modern.pack(fill='both', expand=True)
         for col in range(5):
@@ -556,13 +595,13 @@ class App:
         for i, (title, desc, page) in enumerate(features):
             tile = tk.Frame(modern, bg='#f3fbfe', highlightbackground='#bdd9e6', highlightthickness=1)
             tile.grid(row=0, column=i, sticky='nsew', padx=5, pady=6)
-            tk.Label(tile, text=title, font=('Sans', 12, 'bold'), fg='#165b80', bg='#f3fbfe',
+            tk.Label(tile, text=title, font=(UI_FONT, 12, 'bold'), fg='#165b80', bg='#f3fbfe',
                      anchor='w').pack(fill='x', padx=11, pady=(12, 4))
-            tk.Label(tile, text=desc, font=('Sans', 9), fg='#435f70', bg='#f3fbfe',
+            tk.Label(tile, text=desc, font=(UI_FONT, 9), fg='#435f70', bg='#f3fbfe',
                      wraplength=145, justify='left', anchor='w').pack(fill='x', padx=11)
             ttk.Button(tile, text='Open tool', command=lambda p=page: self.select_page(p)).pack(anchor='w', padx=11, pady=12)
         ttk.Label(f, text='Network tests must be limited to systems you are authorised to access.',
-                  font=('Sans', 9)).pack(anchor='w', pady=(12, 3))
+                  font=(UI_FONT, 9)).pack(anchor='w', pady=(12, 3))
 
     def pump(self):
         try:
@@ -717,6 +756,9 @@ class App:
         if empty_table or not content or not content.strip():
             messagebox.showinfo('Print output', 'There is nothing to print on this page yet.', parent=self.root)
             return
+        if WINDOWS:
+            self.print_output_windows(page, content)
+            return
         if not shutil.which('lp'):
             messagebox.showerror('Print output', 'The lp command was not found. Install the cups-client '
                                  'package, or use Save Output instead.', parent=self.root)
@@ -741,6 +783,25 @@ class App:
                 message = f'Printing failed: {exc}'
             self.post(self.set_status, page, message)
         threading.Thread(target=worker, daemon=True, name='Nettalabbo-print').start()
+
+    def print_output_windows(self, page, content):
+        """Print through Windows: a temporary text file sent with the 'print' verb."""
+        printer = default_printer()
+        if not printer:
+            messagebox.showerror('Print output', 'No default printer is set in Windows Settings > '
+                                 'Printers & scanners. Use Save Output instead.', parent=self.root)
+            return
+        lines = content.count('\n') + 1
+        if not messagebox.askyesno('Print output', f'Print {lines} lines from {page} on {printer}?', parent=self.root):
+            return
+        try:
+            handle, name = tempfile.mkstemp(prefix='nettalabbo-', suffix='.txt')
+            with os.fdopen(handle, 'w', encoding='utf-8-sig', newline='\r\n') as stream:
+                stream.write(f'Nettalabbo {page}\n\n' + content)
+            os.startfile(name, 'print')
+            self.set_status(page, f'Sent to {printer}')
+        except OSError as exc:
+            self.set_status(page, f'Printing failed: {exc}')
 
     def suggestions_for(self, key):
         """Documented servers appended after the user's own history."""
@@ -901,7 +962,7 @@ class App:
         """New workflow, not a copy of the historical NetLab interface."""
         page = 'Domain Inspector'
         f = self.pages[page]
-        ttk.Label(f, text='Domain Inspector', font=('Sans', 16, 'bold')).pack(anchor='w', pady=(2, 3))
+        ttk.Label(f, text='Domain Inspector', font=(UI_FONT, 16, 'bold')).pack(anchor='w', pady=(2, 3))
         ttk.Label(f, text='Discover any public IANA TLD. Query RDAP or WHOIS automatically; add private registries.').pack(anchor='w', pady=(0, 10))
         top = ttk.Frame(f)
         top.pack(fill='x', pady=(0, 8))
@@ -922,7 +983,7 @@ class App:
             tile.pack(side='left', fill='x', expand=True, padx=(0, 6))
             ttk.Label(tile, text=desc).pack(anchor='w', padx=8, pady=7)
 
-        ttk.Label(f, text='Registration details', font=('Sans', 10, 'bold')).pack(anchor='w', pady=(5, 2))
+        ttk.Label(f, text='Registration details', font=(UI_FONT, 10, 'bold')).pack(anchor='w', pady=(5, 2))
         holder = ttk.Frame(f)
         holder.pack(fill='both', expand=True)
         tree = ttk.Treeview(holder, columns=('Field', 'Public value'), show='headings', height=8)
@@ -984,7 +1045,7 @@ class App:
         dialog.minsize(520, 300)
         frame = ttk.Frame(dialog, padding=12)
         frame.pack(fill='both', expand=True)
-        ttk.Label(frame, text='Private or alternative-root namespaces', font=('Sans', 12, 'bold')).pack(anchor='w')
+        ttk.Label(frame, text='Private or alternative-root namespaces', font=(UI_FONT, 12, 'bold')).pack(anchor='w')
         ttk.Label(frame, text='Public TLDs, including brand TLDs, are detected from IANA automatically.').pack(anchor='w', pady=(1, 8))
         items = list(self.settings.get('custom_registries', []))
         box = tk.Listbox(frame, height=7)
@@ -1124,7 +1185,7 @@ class App:
             method = tk.StringVar(value='Auto')
             ttk.Label(opts, text='Probe method:').pack(side='left', padx=(0, 4))
             ttk.Combobox(opts, textvariable=method, state='readonly', width=8,
-                         values=('Auto', 'ICMP', 'TCP', 'UDP')).pack(side='left')
+                         values=('Auto', 'ICMP') if WINDOWS else ('Auto', 'ICMP', 'TCP', 'UDP')).pack(side='left')
             self.probe_vars[page]['Probe method'] = method
 
     def execute_network(self, page):
@@ -1142,11 +1203,14 @@ class App:
                 args=(host,self.dns_type.get(),server)
         self.clear(page)
         method_var=self.probe_vars.get('Trace',{}).get('Probe method') if page=='Trace' else None
-        if page=='Trace' and (method_var.get() if method_var is not None else 'Auto')!='TCP':
+        if page=='Trace' and (WINDOWS or (method_var.get() if method_var is not None else 'Auto')!='TCP'):
             # Built-in tracer: works for normal users with every traceroute version.
             # Read the Tk settings here, in the main thread, before the worker starts.
             settings=self.native_trace_settings()
             self.start(page,lambda stop:self.run_native_trace(page,args[0],stop,settings))
+        elif page=='Ping' and WINDOWS:
+            settings=self.native_ping_settings()
+            self.start(page,lambda stop:self.run_native_ping(page,args[0],stop,settings))
         elif page in ('Ping','Trace'):
             cmd,resolve=self.build_probe_command(page,args[0])
             self.start(page,lambda stop:self.run_probe(page,args[0],cmd,resolve,stop))
@@ -1409,6 +1473,54 @@ class App:
             self.task_outcomes = getattr(self, 'task_outcomes', {})
             self.task_outcomes[page] = 'Partial trace: destination not confirmed.'
 
+    def native_ping_settings(self):
+        """Ping settings read in the Tk thread for the Windows ICMP pinger."""
+        v=self.probe_vars['Ping']
+        return dict(count=max(1,min(1000,int(v['Number of pings'].get()))),
+                    size=max(0,min(1400,int(v['Base packet size'].get()))),
+                    timeout=max(1,min(60,int(v['Timeout (s)'].get()))),
+                    delay=max(200,int(v['Delay (ms)'].get()))/1000.0,
+                    dont_fragment=bool(v["Don't fragment"].get()),
+                    resolve=bool(v['Resolve IP address'].get()))
+
+    def run_native_ping(self,page,host,stop,settings,pinger=None):
+        """Ping through the operating system ICMP API (used on Windows)."""
+        pinger=pinger or win_icmp.ping
+        try:
+            family,address=trace_probe.resolve(host)
+        except trace_probe.TraceError as e:
+            self.failed_tasks.add(page)
+            self.post(self.add_row,page,('!',host,'',str(e)[:160]))
+            return
+        name=''
+        if settings['resolve']:
+            name=host if host!=address else (trace_probe.reverse_name(address) or address)
+        self.post(self.set_status,page,f'Pinging {host} [{address}] ...')
+        received=0
+        for sequence in range(1,settings['count']+1):
+            if stop.is_set():return
+            started=time.monotonic()
+            try:
+                reply=pinger(address,family,timeout=settings['timeout'],size=settings['size'],
+                             dont_fragment=settings['dont_fragment'])
+            except trace_probe.TraceError as e:
+                self.failed_tasks.add(page)
+                self.post(self.add_row,page,('!',host,'',str(e)[:160]))
+                return
+            if reply.ok:
+                received+=1
+                self.post(self.add_row,page,(sequence,reply.address or address,name,f'{reply.rtt:.0f} ms'))
+            else:
+                self.post(self.add_row,page,(sequence,reply.address or address,name,reply.message))
+            if sequence<settings['count']:
+                remaining=settings['delay']-(time.monotonic()-started)
+                if remaining>0 and stop.wait(remaining):return
+        if received==0 and not stop.is_set():
+            self.failed_tasks.add(page)
+            self.post(self.add_row,page,('!',host,'','No reply received. A firewall may block ping.'))
+        elif not stop.is_set():
+            self.task_outcomes[page]=f'{received} of {settings["count"]} replies received.'
+
     def native_trace_settings(self):
         v=self.probe_vars['Trace']
         method=v.get('Probe method')
@@ -1426,7 +1538,9 @@ class App:
         settings,resolve=settings if settings is not None else self.native_trace_settings()
         settings=dict(settings)
         try:
-            tracer=trace_probe.Tracer(host,stop=stop,**settings)
+            if WINDOWS:
+                settings['method']='ICMP'
+            tracer=(win_icmp.Tracer if WINDOWS else trace_probe.Tracer)(host,stop=stop,**settings)
         except trace_probe.TraceError as e:
             self.failed_tasks.add(page)
             self.post(self.add_row,page,('!',host,'',str(e)[:160]))
@@ -1614,7 +1728,7 @@ class App:
         tree.column('#0',width=22,minwidth=22,stretch=False)
         for col,width,stretch in (('Address / port',140,False),('Name',150,False),('Status',125,False),('Details',300,True)):
             tree.column(col,width=width,minwidth=60,stretch=stretch)
-        tree.tag_configure('host',font=('Sans',10,'bold'),background='#eef4f8')
+        tree.tag_configure('host',font=(UI_FONT,10,'bold'),background='#eef4f8')
         tree.tag_configure('open',foreground='#1b6e20')
         tree.tag_configure('closed',foreground='#8a8a8a')
 
@@ -1650,11 +1764,7 @@ class App:
                 if stop.is_set(): return None
                 found=[str(port) for port in open_tcp_ports(ip,ports,timeout,stop)]
                 if echo and not stop.is_set():
-                    try:
-                        r=subprocess.run(['ping','-n','-c','1','-W','1',ip],
-                            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=3)
-                        if r.returncode==0:found.insert(0,'Echo')
-                    except (OSError,subprocess.TimeoutExpired): pass
+                    if ping_once(ip):found.insert(0,'Echo')
                 hostname=''
                 if resolve and not stop.is_set():
                     try:hostname=socket.gethostbyaddr(ip)[0]
@@ -1726,7 +1836,7 @@ class App:
         panel.pack(fill='both', expand=True)
         scroll = ttk.Scrollbar(panel)
         text = tk.Text(panel, background='#15202b', foreground='#e9eef5', insertbackground='white',
-                       selectbackground='#425b79', font=('DejaVu Sans Mono', 10), wrap='none',
+                       selectbackground='#425b79', font=(MONO_FONT, 10), wrap='none',
                        yscrollcommand=scroll.set, undo=False, state='disabled', takefocus=True,
                        padx=8, pady=8)
         text.pack(side='left', fill='both', expand=True)
@@ -1818,7 +1928,7 @@ class App:
         win.transient(self.root)
         main = ttk.Frame(win, padding=12)
         main.pack(fill='both', expand=True)
-        ttk.Label(main, text='Historic Servers', font=('Sans', 14, 'bold')).pack(anchor='w')
+        ttk.Label(main, text='Historic Servers', font=(UI_FONT, 14, 'bold')).pack(anchor='w')
         ttk.Label(main, text=('Select a historic service, then choose SSH or Telnet. '
                      'The list is informational; network availability has not been confirmed. '
                      'Accounts may be required.'), wraplength=920).pack(anchor='w', pady=(3, 2))
@@ -1982,7 +2092,7 @@ class App:
                 if fg: opts['foreground'] = fg
                 if bg: opts['background'] = bg
                 if underline: opts['underline'] = 1
-                if bold: opts['font'] = ('DejaVu Sans Mono', 10, 'bold')
+                if bold: opts['font'] = (MONO_FONT, 10, 'bold')
                 console.tag_configure(name, **opts)
                 tags[style] = name
             console.tag_add(tags[style], f'{line}.{start}', f'{line}.{end}')
@@ -2100,9 +2210,8 @@ class App:
                 self.post(self.set_status, page, 'Session running. Use Disconnect to close it.')
                 self.post(self.remote_status[page].set,
                           'Session running. It stays open when you switch tabs.')
-        session = PtySession(
-            on_text=on_text,
-            on_exit=lambda code: self.post(self.remote_finished, page, session, code))
+        session = make_session(cmd, on_text,
+            lambda code: self.post(self.remote_finished, page, session, code))
         self.remote_sessions[page] = session
         self.remote_clear(page)
         self.remote_write(page, f'Connecting to {self.inputs[f"{page}_host"].get().strip()} ({page})…\r\n')
@@ -2134,7 +2243,7 @@ class App:
         """A browser-like navigator, keeping protocol diagnostics one click away."""
         page = 'Legacy Navigator'
         f = self.pages[page]
-        ttk.Label(f, text='Legacy & Alternative Networks', font=('Sans', 14, 'bold')).pack(anchor='w')
+        ttk.Label(f, text='Legacy & Alternative Networks', font=(UI_FONT, 14, 'bold')).pack(anchor='w')
         ttk.Label(f, text='Coloured, underlined links include URLs in plain text. Raw shows the server response.',
                   wraplength=760).pack(anchor='w', pady=(3, 8))
         nav = ttk.Frame(f)
@@ -2208,10 +2317,10 @@ class App:
         w = self.output.get('Legacy Navigator')
         if w is None:
             return
-        w.configure(font=('DejaVu Sans Mono', size))
-        w.tag_configure('legacy_heading', font=('DejaVu Sans', size + 2, 'bold'))
-        w.tag_configure('legacy_file_title', font=('DejaVu Sans', size + 1, 'bold'))
-        w.tag_configure('legacy_service', font=('DejaVu Sans', size + 1, 'bold'))
+        w.configure(font=(MONO_FONT, size))
+        w.tag_configure('legacy_heading', font=(DOC_FONT, size + 2, 'bold'))
+        w.tag_configure('legacy_file_title', font=(DOC_FONT, size + 1, 'bold'))
+        w.tag_configure('legacy_service', font=(DOC_FONT, size + 1, 'bold'))
 
     def legacy_zoom(self, step):
         """Change the reading size (step 0 restores the default); remembered between sessions."""
@@ -2344,7 +2453,7 @@ class App:
         win = tk.Toplevel(self.root)
         win.title('Document links')
         win.geometry('750x400')
-        listing = tk.Listbox(win, font=('DejaVu Sans Mono', 10))
+        listing = tk.Listbox(win, font=(MONO_FONT, 10))
         listing.pack(fill='both', expand=True, padx=12, pady=12)
         for title, url in links:
             listing.insert('end', '{}  →  {}'.format(title, url))
@@ -2546,10 +2655,10 @@ class App:
         panel = ttk.Frame(win, padding=12)
         panel.pack(fill='both', expand=True)
         ttk.Label(panel, text='Public examples for manual testing',
-                  font=('Sans', 12, 'bold')).pack(anchor='w', pady=(0, 8))
+                  font=(UI_FONT, 12, 'bold')).pack(anchor='w', pady=(0, 8))
         ttk.Label(panel, text='Reference hosts, not a live availability guarantee. Some may require registration or block automated clients.',
                   wraplength=620).pack(anchor='w', pady=(0, 8))
-        listing = tk.Listbox(panel, height=8, font=('DejaVu Sans Mono', 10))
+        listing = tk.Listbox(panel, height=8, font=(MONO_FONT, 10))
         listing.pack(fill='both', expand=True)
         for label, address in examples:
             listing.insert('end', '{}  —  {}'.format(label, address))
@@ -2810,7 +2919,7 @@ class App:
 
     def make_info_page(self):
         f=self.pages['Info']
-        ttk.Label(f,text='Linux network information',font=('Sans',12,'bold')).pack(anchor='w',pady=(3,10))
+        ttk.Label(f,text='Linux network information',font=(UI_FONT,12,'bold')).pack(anchor='w',pady=(3,10))
         self.info_text=tk.Text(f,wrap='word',font=('Courier',10),height=17,relief='sunken',bd=2)
         self.info_text.pack(fill='both',expand=True)
         self.info_text.bind('<Control-c>', lambda e: self.copy_selection_text(self.info_text))
@@ -2827,11 +2936,15 @@ class App:
         lines=['Computer name:         '+host,'Operating system:       '+platform.platform(),
             'System:                 '+platform.system(),'Python version:         '+platform.python_version(),
             'Local IP addresses:     '+(', '.join(addresses) if addresses else 'not available'),
-            'Network stack:          Linux TCP/IP sockets',
-            'Winsock Info:           Replaced by native Linux sockets',
+            'Network stack:          '+('Windows Sockets (Winsock 2)' if WINDOWS else 'Linux TCP/IP sockets'),
+            'Winsock Info:           '+('Native Winsock 2 through Python' if WINDOWS else 'Replaced by native Linux sockets'),
             '']
+        if WINDOWS:
+            import dns_wire
+            servers=dns_wire.system_servers()
+            lines+=['DNS servers:            '+(', '.join(servers) if servers else 'not available')]
         resolv=Path('/etc/resolv.conf')
-        if resolv.exists():
+        if not WINDOWS and resolv.exists():
             try:
                 lines+=['Resolver configuration:','\n'.join(resolv.read_text().splitlines()[:12])]
             except OSError:pass
@@ -2840,7 +2953,7 @@ class App:
 
     def make_options_page(self):
         f=self.pages['Options']
-        ttk.Label(f,text='General options',font=('Sans',11,'bold')).pack(anchor='w',pady=(3,10))
+        ttk.Label(f,text='General options',font=(UI_FONT,11,'bold')).pack(anchor='w',pady=(3,10))
         self.option_vars={}
         for key,label,default in [
             ('tips','Tips',True),('remember_last_function','Remember last function',True),
@@ -2852,7 +2965,7 @@ class App:
             if key in ('minimize_to_tray','start_minimized'):c.configure(state='disabled')
             self.option_vars[key]=v
         ttk.Separator(f,orient='horizontal').pack(fill='x',pady=18)
-        ttk.Label(f,text='History is saved locally in ~/.config/nettalabbo/settings.json').pack(anchor='w')
+        ttk.Label(f,text=f'History is saved locally in {SETTINGS_FILE if WINDOWS else "~/.config/nettalabbo/settings.json"}').pack(anchor='w')
         ttk.Label(f,text='No automatic network connections or clock changes.').pack(anchor='w',pady=8)
         ttk.Button(f,text='Clear saved host history',command=self.clear_history).pack(anchor='w',pady=8)
 
@@ -2873,16 +2986,16 @@ class App:
             ttk.Label(header, image=self.about_icon).pack(side='left', padx=(0, 18))
         identity = ttk.Frame(header)
         identity.pack(side='left', fill='y')
-        ttk.Label(identity, text='Nettalabbo', font=('Sans', 19, 'bold')).pack(anchor='w', pady=(8, 4))
-        ttk.Label(identity, text='Network Laboratory app for Xubuntu and other Ubuntu systems',
-                  font=('Sans', 10)).pack(anchor='w', pady=(0, 6))
+        ttk.Label(identity, text='Nettalabbo', font=(UI_FONT, 19, 'bold')).pack(anchor='w', pady=(8, 4))
+        ttk.Label(identity, text=('Network Laboratory app for Windows' if WINDOWS else 'Network Laboratory app for Xubuntu and other Ubuntu systems'),
+                  font=(UI_FONT, 10)).pack(anchor='w', pady=(0, 6))
         ttk.Label(identity, text=f'Version {VERSION} (package {PACKAGE_VERSION})  ·  MIT License',
-                  font=('Sans', 10)).pack(anchor='w', pady=(0, 6))
+                  font=(UI_FONT, 10)).pack(anchor='w', pady=(0, 6))
         ttk.Label(identity, text='Created by Proxybarrio, with AI-assisted development.',
-                  font=('Sans', 10, 'bold')).pack(anchor='w', pady=(0, 5))
+                  font=(UI_FONT, 10, 'bold')).pack(anchor='w', pady=(0, 5))
         ttk.Separator(f, orient='horizontal').pack(fill='x', padx=30, pady=(0, 12))
         ttk.Label(f, text='Read the full story and legal information',
-                  font=('Sans', 12, 'bold')).pack(anchor='center', pady=(0, 5))
+                  font=(UI_FONT, 12, 'bold')).pack(anchor='center', pady=(0, 5))
         ttk.Label(f, text='Click any topic to open its complete text. All documents work offline.',
                   justify='center').pack(anchor='center', pady=(0, 12))
         for key in ('why', 'credits', 'warning'):
@@ -2903,7 +3016,7 @@ class App:
         ttk.Label(f, textvariable=self.update_status, foreground='#547086').pack(anchor='center', pady=(0, 8))
         ttk.Separator(f, orient='horizontal').pack(fill='x', padx=30, pady=(0, 11))
         ttk.Label(f, text='TEST RELEASE  •  ACTIVE DEVELOPMENT',
-                  font=('Sans', 11, 'bold'), foreground='#975319').pack(anchor='center', pady=(0, 5))
+                  font=(UI_FONT, 11, 'bold'), foreground='#975319').pack(anchor='center', pady=(0, 5))
         ttk.Label(f, text='This application contains known and unknown bugs. Use at your own risk.\n'
                           'Only access or test networks where you have permission.\n'
                           'Feedback: proxybar@gmail.com',
@@ -2986,7 +3099,7 @@ class App:
         frame = ttk.Frame(window, padding=16)
         frame.pack(fill='both', expand=True)
         ttk.Label(frame, text=f'Nettalabbo {release["version"]} is ready to install',
-                  font=('Sans', 13, 'bold')).pack(anchor='w')
+                  font=(UI_FONT, 13, 'bold')).pack(anchor='w')
         ttk.Label(frame, text='Downloaded from GitHub and verified (SHA-256 checksum and package data).\n'
                               'Installing asks for your password; Nettalabbo then restarts.',
                   justify='left').pack(anchor='w', pady=(6, 8))
@@ -3048,25 +3161,25 @@ class App:
         window.configure(bg='#f7fbfe')
         top = tk.Frame(window, bg='#e3f0f7', padx=16, pady=12)
         top.pack(fill='x')
-        tk.Label(top, text=heading, font=('Sans', 15, 'bold'),
+        tk.Label(top, text=heading, font=(UI_FONT, 15, 'bold'),
                  fg='#174f70', bg='#e3f0f7').pack(anchor='w')
         tk.Label(top, text='Bundled locally with Nettalabbo. Read-only document.',
-                 font=('Sans', 9), fg='#45677a', bg='#e3f0f7').pack(anchor='w', pady=(5, 0))
+                 font=(UI_FONT, 9), fg='#45677a', bg='#e3f0f7').pack(anchor='w', pady=(5, 0))
         actions = tk.Frame(window, bg='#f7fbfe', padx=14, pady=11)
         actions.pack(side='bottom', fill='x')
         panel = tk.Frame(window, bg='#f7fbfe', padx=13, pady=13)
         panel.pack(fill='both', expand=True)
         scrollbar = ttk.Scrollbar(panel)
         scrollbar.pack(side='right', fill='y')
-        viewer = tk.Text(panel, wrap='word', font=('Sans', 10), spacing1=1, spacing3=7,
+        viewer = tk.Text(panel, wrap='word', font=(UI_FONT, 10), spacing1=1, spacing3=7,
                          padx=14, pady=13, undo=False, relief='flat',
                          background='#ffffff', foreground='#253946',
                          yscrollcommand=scrollbar.set)
         viewer.pack(side='left', fill='both', expand=True)
         scrollbar.configure(command=viewer.yview)
-        viewer.tag_configure('heading1', font=('Sans', 14, 'bold'),
+        viewer.tag_configure('heading1', font=(UI_FONT, 14, 'bold'),
                              foreground='#125a7a', spacing1=6, spacing3=10)
-        viewer.tag_configure('heading2', font=('Sans', 11, 'bold'),
+        viewer.tag_configure('heading2', font=(UI_FONT, 11, 'bold'),
                              foreground='#125a7a', spacing1=8, spacing3=6)
         # Render headings legibly while preserving the full wording of each file.
         for line in text.splitlines(keepends=True):

@@ -162,7 +162,8 @@ class TerminalKeysTest(GuiCase):
                 pass
 
         self.app.inputs['Telnet_host'].set('127.0.0.1')
-        with patch.object(nettalabbo, 'PtySession', FakeSession), \
+        with patch.object(nettalabbo, 'make_session',
+                          lambda command, on_text, on_exit: FakeSession(on_text, on_exit)), \
                 patch.object(nettalabbo.messagebox, 'askokcancel', return_value=True), \
                 patch.object(nettalabbo, 'connection_command', return_value=['true']):
             self.app.connect_remote('Telnet')

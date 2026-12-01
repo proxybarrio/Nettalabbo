@@ -1,23 +1,28 @@
 """Embedded, deliberately limited line-oriented terminals for Nettalabbo.
 
-OpenSSH and telnet handle the network protocols and authentication;
-this module provides a Linux pseudo-terminal bridge and a basic ANSI screen.
+OpenSSH handles SSH and its authentication. On Linux SSH (and the telnet
+program, when installed) run on a pseudo-terminal bridge; Telnet also has a
+built-in client used on Windows or when the telnet program is missing; on
+Windows SSH opens in its own console window, where OpenSSH can ask for
+passwords safely. This module also provides a basic ANSI screen.
 Passwords, typed commands and terminal transcripts are not written to disk.
 """
 from __future__ import annotations
 
 import codecs
-import fcntl
 import os
-import pty
 import re
 import select
 import shutil
 import signal
+import socket
 import struct
 import subprocess
-import termios
+import sys
 import threading
+
+WINDOWS = sys.platform == 'win32'
+BUILTIN_TELNET = 'nettalabbo-telnet'
 
 HOST_PATTERN = re.compile(r'[A-Za-z0-9_.:\-\[\]]{1,253}\Z')
 USER_PATTERN = re.compile(r'[A-Za-z0-9_.-]{1,64}\Z')
@@ -41,7 +46,10 @@ def connection_command(protocol: str, host: str, port: int, user: str = '', key:
     if protocol == 'SSH':
         exe = shutil.which('ssh')
         if not exe:
-            raise FileNotFoundError('OpenSSH is unavailable. Install openssh-client.')
+            raise FileNotFoundError(
+                'The OpenSSH client is not installed. On Windows add it in Settings > Apps > '
+                'Optional features > OpenSSH Client.' if WINDOWS else
+                'OpenSSH is unavailable. Install openssh-client.')
         args = [exe, '-tt', '-o', 'StrictHostKeyChecking=ask',
                 '-o', 'ConnectTimeout=12', '-o', 'ForwardAgent=no',
                 '-o', 'ForwardX11=no', '-p', str(port)]
@@ -59,9 +67,10 @@ def connection_command(protocol: str, host: str, port: int, user: str = '', key:
         args.append(host)
         return args
     if protocol == 'Telnet':
-        exe = shutil.which('telnet')
+        exe = None if WINDOWS else shutil.which('telnet')
         if not exe:
-            raise FileNotFoundError('Telnet client is unavailable. Install telnet.')
+            # Built-in client: Windows has no telnet program by default.
+            return [BUILTIN_TELNET, host, str(port)]
         return [exe, host, str(port)]
     raise ValueError('Unsupported connection protocol.')
 
@@ -89,6 +98,9 @@ class PtySession:
         self._thread.start()
 
     def _run(self, argv):
+        import fcntl
+        import pty
+        import termios
         decoder = codecs.getincrementaldecoder('utf-8')('replace')
         master = slave = None
         proc = None
@@ -187,6 +199,202 @@ class PtySession:
                 os.killpg(proc.pid, signal.SIGTERM)
             except ProcessLookupError:
                 pass
+
+
+# Telnet protocol bytes (RFC 854) and the options the built-in client accepts.
+IAC, DONT, DO, WONT, WILL, SB, SE = 255, 254, 253, 252, 251, 250, 240
+OPT_ECHO, OPT_SGA, OPT_TTYPE, OPT_NAWS = 1, 3, 24, 31
+
+
+class TelnetSession:
+    """Built-in Telnet client with the same interface as PtySession.
+
+    Negotiates only what a text terminal needs: the server echoes, suppress
+    go-ahead, terminal type VT100 and a 120x32 window. Everything else is
+    politely refused.
+    """
+
+    def __init__(self, on_text, on_exit, columns=120, rows=32):
+        self.on_text = on_text
+        self.on_exit = on_exit
+        self.columns, self.rows = columns, rows
+        self.stop_event = threading.Event()
+        self._lock = threading.RLock()
+        self._sock = None
+        self._thread = None
+        self._pending = b''
+
+    def start(self, argv):
+        if self._thread is not None:
+            raise RuntimeError('Session is already started.')
+        self._thread = threading.Thread(target=self._run, args=(argv[1], int(argv[2])), daemon=True)
+        self._thread.start()
+
+    def _negotiate(self, command, option):
+        if command == DO:
+            if option == OPT_NAWS:
+                return bytes([IAC, WILL, OPT_NAWS, IAC, SB, OPT_NAWS]) + \
+                    struct.pack('!HH', self.columns, self.rows).replace(b'\xff', b'\xff\xff') + bytes([IAC, SE])
+            reply = WILL if option in (OPT_TTYPE, OPT_SGA) else WONT
+        elif command == WILL:
+            reply = DO if option in (OPT_ECHO, OPT_SGA) else DONT
+        elif command == DONT:
+            reply = WONT
+        else:
+            reply = DONT
+        return bytes([IAC, reply, option])
+
+    def filter(self, data):
+        """Remove Telnet commands from received bytes; returns (text bytes, replies)."""
+        data = self._pending + data
+        self._pending = b''
+        text, replies, i = bytearray(), bytearray(), 0
+        while i < len(data):
+            byte = data[i]
+            if byte != IAC:
+                text.append(byte)
+                i += 1
+                continue
+            if i + 1 >= len(data):
+                self._pending = data[i:]
+                break
+            command = data[i + 1]
+            if command == IAC:
+                text.append(IAC)
+                i += 2
+            elif command in (DO, DONT, WILL, WONT):
+                if i + 2 >= len(data):
+                    self._pending = data[i:]
+                    break
+                replies += self._negotiate(command, data[i + 2])
+                i += 3
+            elif command == SB:
+                end = data.find(bytes([IAC, SE]), i + 2)
+                if end < 0:
+                    if len(data) - i > 4096:
+                        i = len(data)        # runaway subnegotiation: drop it
+                    else:
+                        self._pending = data[i:]
+                    break
+                if data[i + 2:i + 4] == bytes([OPT_TTYPE, 1]):       # SEND terminal type
+                    replies += bytes([IAC, SB, OPT_TTYPE, 0]) + b'VT100' + bytes([IAC, SE])
+                i = end + 2
+            else:
+                i += 2                         # NOP, GA, AYT and other two-byte commands
+        return bytes(text), bytes(replies)
+
+    def _run(self, host, port):
+        decoder = codecs.getincrementaldecoder('utf-8')('replace')
+        code = None
+        try:
+            sock = socket.create_connection((host, port), timeout=12)
+            sock.settimeout(0.2)
+            with self._lock:
+                self._sock = sock
+            while not self.stop_event.is_set():
+                try:
+                    block = sock.recv(8192)
+                except socket.timeout:
+                    continue
+                if not block:
+                    code = 0
+                    break
+                text, replies = self.filter(block)
+                if replies:
+                    sock.sendall(replies)
+                decoded = decoder.decode(text)
+                if decoded:
+                    self.on_text(decoded)
+            else:
+                code = 0
+            tail = decoder.decode(b'', final=True)
+            if tail:
+                self.on_text(tail)
+        except OSError as exc:
+            self.on_text('\r\n[Connection failed: {}]\r\n'.format(exc.strerror or exc))
+        finally:
+            with self._lock:
+                sock, self._sock = self._sock, None
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+            self.on_exit(code)
+
+    def send(self, value: str):
+        with self._lock:
+            if self.stop_event.is_set() or self._sock is None:
+                return False
+            data = value.encode('utf-8').replace(b'\xff', b'\xff\xff').replace(b'\r', b'\r\n')
+            try:
+                self._sock.sendall(data)
+                return True
+            except OSError:
+                return False
+
+    def close(self):
+        self.stop_event.set()
+        with self._lock:
+            sock = self._sock
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+class ConsoleSession:
+    """SSH on Windows: OpenSSH runs in its own console window.
+
+    Windows OpenSSH reads passwords and host-key confirmations from a real
+    console, which a Tk window cannot provide safely; a separate console
+    keeps all of that inside OpenSSH.
+    """
+
+    def __init__(self, on_text, on_exit):
+        self.on_text = on_text
+        self.on_exit = on_exit
+        self._proc = None
+        self._thread = None
+
+    def start(self, argv):
+        if self._thread is not None:
+            raise RuntimeError('Session is already started.')
+        self._thread = threading.Thread(target=self._run, args=(argv,), daemon=True)
+        self._thread.start()
+
+    def _run(self, argv):
+        try:
+            flags = getattr(subprocess, 'CREATE_NEW_CONSOLE', 0)
+            self._proc = subprocess.Popen(argv, creationflags=flags)
+        except OSError as exc:
+            self.on_text('\r\n[Session error: {}]\r\n'.format(exc))
+            self.on_exit(None)
+            return
+        self.on_text('The SSH session is open in its own window, where you type your password '
+                     'and commands.\r\nClose that window, or press Disconnect here, to end it.\r\n')
+        self.on_exit(self._proc.wait())
+
+    def send(self, value: str):
+        return False
+
+    def close(self):
+        proc = self._proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+
+
+def make_session(argv, on_text, on_exit):
+    """The right session type for a command from connection_command()."""
+    if argv and argv[0] == BUILTIN_TELNET:
+        return TelnetSession(on_text, on_exit)
+    if WINDOWS:
+        return ConsoleSession(on_text, on_exit)
+    return PtySession(on_text, on_exit)
 
 
 class TerminalScreen:

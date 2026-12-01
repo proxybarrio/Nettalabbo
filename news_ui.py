@@ -5,6 +5,7 @@ tradition of the Netscape and SeaMonkey news readers. Network work runs in
 background threads; every widget is touched only from the Tk thread.
 """
 
+import sys
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -16,7 +17,8 @@ PAGE = 'Newsgroups'
 MAX_GROUP_ROWS = 3000
 READ_MEMORY = 3000          # remembered read messages per group
 ARTICLE_CACHE = 200
-FONT = 'DejaVu Sans Mono'
+FONT = 'Consolas' if sys.platform == 'win32' else 'DejaVu Sans Mono'
+UI_FONT = 'Segoe UI' if sys.platform == 'win32' else 'Sans'
 
 
 class NewsPage:
@@ -156,7 +158,7 @@ class NewsPage:
         tools = ttk.Frame(upper)
         tools.pack(fill='x')
         self.group_title = tk.StringVar(value='No group open')
-        ttk.Label(tools, textvariable=self.group_title, font=('Sans', 10, 'bold')).pack(side='left')
+        ttk.Label(tools, textvariable=self.group_title, font=(UI_FONT, 10, 'bold')).pack(side='left')
         for text, command in (('Reply', self.reply), ('New message', self.new_message),
                               ('Older', lambda: self.open_group(self.group, older=True)),
                               ('Refresh', lambda: self.open_group(self.group))):
@@ -170,7 +172,7 @@ class NewsPage:
             self.message_tree.heading(column, text=title)
             self.message_tree.column(column, width=width, stretch=stretch,
                                      anchor='e' if column == 'lines' else 'w')
-        self.message_tree.tag_configure('unread', font=('Sans', 10, 'bold'))
+        self.message_tree.tag_configure('unread', font=(UI_FONT, 10, 'bold'))
         bar = ttk.Scrollbar(box, orient='vertical', command=self.message_tree.yview)
         self.message_tree.configure(yscrollcommand=bar.set)
         self.message_tree.pack(side='left', fill='both', expand=True)

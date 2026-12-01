@@ -11,6 +11,8 @@ import shutil
 import socket
 import ssl
 import subprocess
+
+import dns_wire
 from dataclasses import dataclass, field
 from mail_policy import spf_review, dmarc_review, dkim_review, txt_value
 
@@ -69,16 +71,17 @@ class Dig:
         self.runner = runner or subprocess.run
 
     def query(self, name, rtype):
-        if not shutil.which('dig'):
-            raise RuntimeError('dig is unavailable; install bind9-dnsutils.')
+        runner = self.runner
+        if runner is subprocess.run and not shutil.which('dig'):
+            runner = dns_wire.run_dig      # built-in client, same output as dig
         if rtype not in ('A', 'AAAA', 'MX', 'TXT', 'CNAME', 'NS', 'SOA', 'CAA'):
             raise ValueError('Unsupported query type.')
         # Domain input is validated at the public entry point; DNSBL names
         # are constructed only from validated domains and IP addresses.
         command = ['dig', '+time=3', '+tries=1', '+noall', '+answer',
                    '+comments', name, rtype]
-        result = self.runner(command, capture_output=True, text=True,
-                             timeout=6, check=False)
+        result = runner(command, capture_output=True, text=True,
+                        timeout=6, check=False)
         if result.returncode:
             raise RuntimeError((result.stderr or result.stdout or
                                 'DNS server did not answer').strip()[:300])

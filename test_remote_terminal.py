@@ -71,3 +71,68 @@ class RemoteTests(unittest.TestCase):
             session.close()
 
 if __name__ == '__main__': unittest.main()
+
+
+class BuiltinTelnetTest(unittest.TestCase):
+    def test_negotiation_text_and_input(self):
+        import socket
+        import threading
+        from remote_terminal import (TelnetSession, make_session, IAC, DO, WILL, WONT, SB, SE,
+                                     OPT_TTYPE, OPT_ECHO, OPT_NAWS)
+        server = socket.socket()
+        server.bind(('127.0.0.1', 0))
+        server.listen(1)
+        port = server.getsockname()[1]
+        received = []
+
+        def serve():
+            conn, _ = server.accept()
+            conn.sendall(bytes([IAC, DO, OPT_TTYPE, IAC, WILL, OPT_ECHO, IAC, DO, OPT_NAWS, IAC, DO, 39])
+                         + b'Welc' + bytes([IAC]))
+            conn.sendall(bytes([IAC]) + b'ome\xc3\xa8\r\n' + bytes([IAC, SB, OPT_TTYPE, 1, IAC, SE]))
+            conn.settimeout(3)
+            data = b''
+            try:
+                while b'hi\r\n' not in data:
+                    chunk = conn.recv(1024)
+                    if not chunk:
+                        break
+                    data += chunk
+            finally:
+                received.append(data)
+                conn.close()
+        threading.Thread(target=serve, daemon=True).start()
+        texts, done = [], threading.Event()
+        codes = []
+        session = make_session(['nettalabbo-telnet', '127.0.0.1', str(port)], texts.append,
+                               lambda code: (codes.append(code), done.set()))
+        self.assertIsInstance(session, TelnetSession)
+        session.start(['nettalabbo-telnet', '127.0.0.1', str(port)])
+        for _ in range(100):
+            if ''.join(texts).endswith('\r\n'):
+                break
+            threading.Event().wait(0.05)
+        self.assertEqual(''.join(texts), 'Welc\ufffdomeè\r\n')
+        self.assertTrue(session.send('hi\r'), (codes, received))
+        self.assertTrue(done.wait(5))
+        self.assertEqual(codes, [0])
+        data = received[0]
+        self.assertIn(bytes([IAC, WILL, OPT_TTYPE]), data)
+        self.assertIn(bytes([IAC, DO, OPT_ECHO]), data)
+        self.assertIn(bytes([IAC, WILL, OPT_NAWS, IAC, SB, OPT_NAWS, 0, 120, 0, 32, IAC, SE]), data)
+        self.assertIn(bytes([IAC, WONT, 39]), data)
+        self.assertIn(bytes([IAC, SB, OPT_TTYPE, 0]) + b'VT100' + bytes([IAC, SE]), data)
+        self.assertTrue(data.endswith(b'hi\r\n'))
+        server.close()
+
+    def test_windows_telnet_and_ssh_selection(self):
+        from unittest.mock import patch
+        import remote_terminal
+        with patch.object(remote_terminal, 'WINDOWS', True):
+            self.assertEqual(remote_terminal.connection_command('Telnet', 'bbs.example', 23),
+                             ['nettalabbo-telnet', 'bbs.example', '23'])
+            session = remote_terminal.make_session(['C:/Windows/System32/OpenSSH/ssh.exe'], print, print)
+            self.assertIsInstance(session, remote_terminal.ConsoleSession)
+            with patch('remote_terminal.shutil.which', return_value=None):
+                with self.assertRaisesRegex(FileNotFoundError, 'Optional features'):
+                    remote_terminal.connection_command('SSH', 'host.example', 22)

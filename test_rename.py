@@ -5,7 +5,7 @@ class RenameTests(unittest.TestCase):
  def test_old_brand_migration(self):
   source=(ROOT/'nettalabbo.py').read_text()
   self.assertIn("Path.home() / '.config' / 'netlabbo' / 'settings.json'",source)
-  self.assertIn("APP_DIR = Path.home() / '.config' / 'nettalabbo'",source)
+  self.assertIn("else Path.home() / '.config' / 'nettalabbo'",source)
  def test_new_identity_and_launcher(self):
   script=(ROOT/'packaging'/'build_deb.sh').read_text()
   for piece in ('usr/bin/nettalabbo','usr/share/nettalabbo','nettalabbo.desktop'):

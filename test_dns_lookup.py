@@ -94,10 +94,16 @@ class ValidationTest(unittest.TestCase):
             dl.validate_query('example.org', 'AXFR')
         self.assertEqual(dl.validate_query('_sip._tcp.example.org', 'SRV')[1], '_sip._tcp.example.org')
 
-    def test_missing_dig(self):
-        with patch('dns_lookup.dig_available', return_value=False):
-            with self.assertRaisesRegex(dl.DnsLookupError, 'dig'):
-                dl.query('example.org', 'A')
+    def test_missing_dig_uses_builtin_client(self):
+        answer = {'id': 1, 'status': 'NOERROR', 'truncated': False, 'server': '192.0.2.53',
+                  'answers': [{'name': 'example.org.', 'ttl': 300, 'type': 'A', 'data': '192.0.2.10'}]}
+        with patch('dns_lookup.dig_available', return_value=False), \
+                patch('dns_wire.lookup', return_value=answer) as lookup:
+            result = dl.query('example.org', 'A', '1.1.1.1')
+        lookup.assert_called_once_with('example.org', 'A', '1.1.1.1', 3, 1)
+        self.assertEqual(result['status'], 'NOERROR')
+        self.assertEqual(result['answers'], [{'name': 'example.org.', 'ttl': '300', 'type': 'A',
+                                              'data': '192.0.2.10'}])
 
 
 if __name__ == '__main__':

@@ -9,6 +9,8 @@ import re
 import shutil
 import subprocess
 
+import dns_wire
+
 SYSTEM_ADDRESSES = 'Addresses (system)'
 ALL_COMMON = 'All common records'
 RECORD_TYPES = [SYSTEM_ADDRESSES, 'A', 'AAAA', 'CNAME', 'MX', 'NS', 'TXT', 'SOA',
@@ -75,9 +77,9 @@ def query(name, record, server='', timeout=3, runner=subprocess.run):
     """Look up one record type; returns a dict with status, answers and the command used."""
     name_args, display = validate_query(name, record)
     server = validate_server(server)
-    if not dig_available():
-        raise DnsLookupError('The dig command is missing. Reinstall Nettalabbo with APT '
-                             '(it installs bind9-dnsutils or dnsutils).')
+    if not dig_available() and runner is subprocess.run:
+        # No dig (for example on Windows): the built-in client gives the same output.
+        runner = dns_wire.run_dig
     command = ['dig', f'+time={int(timeout)}', '+tries=1', '+noall', '+answer', '+comments']
     if server:
         command.append('@' + server)

@@ -19,7 +19,7 @@ class UpgradePolicyTests(unittest.TestCase):
         self.assertIn('${PACKAGE_NAME}_${PACKAGE_VERSION}_all.deb', script)
     def test_preserves_user_settings_without_remove_script(self):
         app=(ROOT / 'nettalabbo.py').read_text()
-        self.assertIn("APP_DIR = Path.home() / '.config' / 'nettalabbo'", app)
+        self.assertIn("else Path.home() / '.config' / 'nettalabbo'", app)
         self.assertIn("Path.home() / '.config' / 'netlabbo' / 'settings.json'", app)
         for script in ('preinst','postinst','prerm','postrm'):
             self.assertFalse((ROOT / 'packaging' / script).exists())

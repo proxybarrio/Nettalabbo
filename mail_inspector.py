@@ -11,6 +11,8 @@ import smtplib
 import socket
 import ssl
 import subprocess
+
+import dns_wire
 from dataclasses import dataclass, field
 
 TIMEOUT = 7
@@ -79,10 +81,9 @@ def normalise_email(value):
 
 
 def dig_records(domain, record):
-    if shutil.which('dig') is None:
-        raise MailInspectionError('DNS utility dig is missing. Reinstall Nettalabbo with APT to install dnsutils.')
+    runner = subprocess.run if shutil.which('dig') else dns_wire.run_dig
     try:
-        proc = subprocess.run(
+        proc = runner(
             ['dig', '+time=3', '+tries=1', '+short', record, domain],
             capture_output=True, text=True, timeout=6, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
