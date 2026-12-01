@@ -1,3 +1,8 @@
+## 0.5.5 Debian revision 6 (1 December 2026)
+
+- Groundwork for a Windows version (no Windows installer yet). On Windows, ping, trace and the scanner ping use the system ICMP service, so no administrator rights are needed; DNS lookups, Domain and Mail Diagnose and the Mail Inspector use a built-in DNS client; Telnet uses a built-in client; SSH opens OpenSSH in its own console window; settings are kept in the user's AppData folder; printing goes through Windows. Every change is tested automatically on Windows with Python 3.8 and 3.12.
+- Linux: unchanged, except that Telnet now works even when the telnet program is not installed, through the same built-in client, and DNS lookups fall back to the built-in client if dig is missing.
+
 ## 0.5.5 Debian revision 5 (1 December 2026)
 
 - Port Scan: results redesigned as a list. Each address has one row (name, ping answer, how many ports are open) and, under it, one row per port with its name, Open or Closed, and what the service is in plain words (for example "631/tcp  IPP / CUPS  Open  Printing and printer sharing"). Open ports are green, closed ones grey; a port range shows its closed ports as a single summary row.

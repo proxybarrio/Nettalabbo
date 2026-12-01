@@ -116,8 +116,8 @@ jobs:
     # - every push to main: the built .deb and SHA256SUMS as a workflow artifact;
     # - every new version in packaging/control: a GitHub Release v<version>
     #   with the same two files, which the in-app updater reads.
-    # Runs only after both test jobs have passed.
-    needs: [tests, focal-python38]
+    # Runs only after the Linux, Ubuntu 20.04 and Windows test jobs have passed.
+    needs: [tests, focal-python38, windows]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:

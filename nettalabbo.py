@@ -2,7 +2,7 @@
 """Nettalabbo: independent, open source network diagnostics for Ubuntu-based systems.
 
 No binary code or graphical assets from NetLab 1.4 are included.
-Python 3 and tkinter are required. External ping/traceroute executables are used.
+Python 3 and tkinter are required. On Linux the ping program is used; on Windows the system ICMP service.
 """
 from __future__ import annotations
 import base64
@@ -51,7 +51,7 @@ from urllib.parse import urlsplit, urlunsplit, quote as url_quote, unquote as ur
 import webbrowser
 
 VERSION = '0.5.5'
-PACKAGE_VERSION = '0.5.5-5'  # must match packaging/control
+PACKAGE_VERSION = '0.5.5-6'  # must match packaging/control
 WINDOWS = sys.platform == 'win32'
 # Settings: ~/.config/nettalabbo on Linux, %APPDATA%\Nettalabbo on Windows.
 APP_DIR = (Path(os.environ.get('APPDATA') or Path.home()) / 'Nettalabbo') if WINDOWS \
